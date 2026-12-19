@@ -1,27 +1,41 @@
 /*
 =====================================================================
   PROPÓSITO
-  - Dibujar el horario semanal por módulos, al estilo de "Mi Horario"
-    del buscador de cursos UC.
+  - Dibujar el horario semanal por módulos, tanto en modo individual
+    como en modo Horario en conjunto (con varios integrantes).
 
   DESCRIPCIÓN
   - Muestra una fila por módulo, con la pausa de almuerzo marcada.
-  - Pinta cada clase según su tipo (cátedra, ayudantía, etc.).
+  - En modo individual pinta cada clase según su tipo (cátedra, etc.).
+  - En modo conjunto pinta cada clase según quién la tiene, agrupa
+    los ramos en común y resalta los bloques libres para todos.
   - Marca los topes y muestra con borde punteado la sección que se
     está mirando en el buscador.
   - En el celular oculta la columna del sábado si no tiene clases,
     para que la semana quepa sin deslizar hacia el lado.
 =====================================================================
 */
-import { DIAS_LARGOS, MODULOS, TIPOS, formatoHora } from "../horario.js";
+import { DIAS_LARGOS, MODULOS, TIPOS, formatoHora, inicialesNombre } from "../horario.js";
 
 const LETRAS_DIAS = ["L", "M", "W", "J", "V", "S"];
 
 // El almuerzo va después del módulo 4
 const MODULO_ANTES_ALMUERZO = 4;
 
-function Clase({ entrada }) {
-  let clase = "clase tipo-" + entrada.categoria;
+function Clase({ entrada, modoGrupo }) {
+  let clase = "clase";
+  if (modoGrupo && !entrada.esVista) {
+    if (entrada.enComun) {
+      clase += " clase-comun";
+    } else if (entrada.duenos && entrada.duenos.length > 0) {
+      clase += " clase-persona persona-" + entrada.duenos[0].color;
+    } else {
+      clase += " tipo-" + entrada.categoria;
+    }
+  } else {
+    clase += " tipo-" + entrada.categoria;
+  }
+
   if (entrada.esVista) {
     clase += " vista";
   }
@@ -33,6 +47,28 @@ function Clase({ entrada }) {
   if (entrada.bloque.sala) {
     detalle += ", sala " + entrada.bloque.sala;
   }
+  if (modoGrupo && !entrada.esVista && entrada.duenos && entrada.duenos.length > 0) {
+    const nombres = entrada.duenos.map(function (d) { return d.nombre; }).join(", ");
+    detalle = nombres + " — " + detalle;
+  }
+
+  if (modoGrupo && !entrada.esVista && entrada.duenos && entrada.duenos.length > 0) {
+    return (
+      <div className={clase} title={detalle}>
+        {entrada.enComun ? (
+          <span className="clase-puntos" aria-hidden="true">
+            {entrada.duenos.map(function (d) {
+              return <span key={d.id} className={"punto-mini persona-" + d.color}></span>;
+            })}
+          </span>
+        ) : (
+          <span className="clase-inicial">{inicialesNombre(entrada.duenos[0].nombre)}</span>
+        )}
+        <span className="clase-sigla">{entrada.seccion.sigla}</span>
+        <span className="clase-seccion">-{entrada.seccion.seccion}</span>
+      </div>
+    );
+  }
 
   return (
     <div className={clase} title={detalle}>
@@ -42,7 +78,7 @@ function Clase({ entrada }) {
   );
 }
 
-export default function Grilla({ celdas, topes }) {
+export default function Grilla({ celdas, topes, modoGrupo, libres, participantes, ramosComunes }) {
   let textoTopes = topes.length + " topes";
   if (topes.length === 1) {
     textoTopes = "1 tope";
@@ -66,10 +102,21 @@ export default function Grilla({ celdas, topes }) {
       <tr key={modulo.numero}>
         <th scope="row" className="hora">{formatoHora(modulo.inicio)}</th>
         {celdas[m].map(function (celda, d) {
+          const esLibre = Boolean(modoGrupo && libres && libres[m] && libres[m][d]);
           return (
-            <td key={d}>
+            <td
+              key={d}
+              className={esLibre ? "celda-libre" : undefined}
+              title={esLibre ? "Libre para todos" : undefined}
+            >
               {celda.map(function (entrada, i) {
-                return <Clase key={entrada.seccion.nrc + "-" + i} entrada={entrada} />;
+                return (
+                  <Clase
+                    key={entrada.seccion.nrc + "-" + i + (entrada.esVista ? "-v" : "")}
+                    entrada={entrada}
+                    modoGrupo={modoGrupo}
+                  />
+                );
               })}
             </td>
           );
@@ -91,7 +138,7 @@ export default function Grilla({ celdas, topes }) {
   return (
     <div className="tarjeta">
       <div className="tarjeta-cabecera">
-        <h2>Semana</h2>
+        <h2>{modoGrupo ? "Semana en conjunto" : "Semana"}</h2>
         {topes.length > 0 && (
           <span className="insignia-tope">{textoTopes}</span>
         )}
@@ -111,23 +158,62 @@ export default function Grilla({ celdas, topes }) {
         </table>
       </div>
 
-      <ul className="leyenda">
-        {TIPOS.map(function (tipo) {
-          return (
-            <li key={tipo.clave}>
-              <span className={"muestra tipo-" + tipo.clave}></span>
-              {tipo.nombre}
-            </li>
-          );
-        })}
-      </ul>
+      {modoGrupo ? (
+        <ul className="leyenda">
+          {(participantes || []).map(function (p) {
+            return (
+              <li key={p.id}>
+                <span className={"muestra persona-" + p.color}></span>
+                {p.nombre}{p.esYo ? " (tú)" : ""}
+              </li>
+            );
+          })}
+          <li>
+            <span className="muestra muestra-comun"></span>
+            Ramo en común
+          </li>
+          <li>
+            <span className="muestra muestra-libre"></span>
+            Libre para todos
+          </li>
+        </ul>
+      ) : (
+        <ul className="leyenda">
+          {TIPOS.map(function (tipo) {
+            return (
+              <li key={tipo.clave}>
+                <span className={"muestra tipo-" + tipo.clave}></span>
+                {tipo.nombre}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+
+      {modoGrupo && ramosComunes && ramosComunes.length > 0 && (
+        <div className="ramos-comunes">
+          <p className="ramos-comunes-titulo">Ramos que comparten:</p>
+          <ul>
+            {ramosComunes.map(function (item) {
+              const nombres = item.duenos.map(function (d) { return d.nombre; }).join(", ");
+              return (
+                <li key={item.seccion.nrc}>
+                  <strong>{item.seccion.sigla}-{item.seccion.seccion}</strong> {item.seccion.nombre}
+                  <span className="ramos-comunes-quienes"> ({nombres})</span>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
 
       {topes.length > 0 && (
         <ul className="lista-topes">
           {topes.map(function (t, i) {
+            const prefijo = t.persona ? "Tope de " + t.persona + " el " : "Tope el ";
             return (
               <li key={i}>
-                Tope el {DIAS_LARGOS[t.dia]} a las {formatoHora(MODULOS[t.modulo - 1].inicio)}: {t.siglas.join(" con ")}
+                {prefijo}{DIAS_LARGOS[t.dia]} a las {formatoHora(MODULOS[t.modulo - 1].inicio)}: {t.siglas.join(" con ")}
               </li>
             );
           })}

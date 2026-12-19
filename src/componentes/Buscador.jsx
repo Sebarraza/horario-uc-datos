@@ -5,14 +5,16 @@
 
   DESCRIPCIÓN
   - Busca por sigla o por nombre mientras se escribe.
-  - Filtra por área de Formación General, campus y escuela del curso.
+  - Filtra por área de Formación General, campus, escuela y,
+    opcionalmente, solo secciones sin topes (individual o grupal).
   - Cada ramo tiene un botón para ver sus requisitos.
   - Agrupa las secciones por ramo.
   - Al pasar el mouse sobre una sección, avisa para mostrarla en la semana.
   - En pantallas táctiles no se usa la vista previa, porque no existe el mouse.
 =====================================================================
 */
-import { resumenBloques } from "../horario.js";
+import { useMemo } from "react";
+import { evaluarSeccionEnGrupo, resumenBloques } from "../horario.js";
 import { IconoLupa } from "./Iconos.jsx";
 import { AREAS_FG, SIN_FILTROS, hayFiltros } from "../datos.js";
 
@@ -46,9 +48,9 @@ function MenuFiltro({ etiqueta, valor, opciones, textoTodos, nombreOpcion, alCam
   );
 }
 
-function TarjetaSeccion({ seccion, elegida, alAlternar, alVerPrevia }) {
+function TarjetaSeccion({ seccion, elegida, evaluacion, modoGrupo, textoBotonAgregar, alAlternar, alVerPrevia }) {
   let clase = "seccion";
-  let textoBoton = "Agregar";
+  let textoBoton = textoBotonAgregar || "Agregar";
   if (elegida) {
     clase += " elegida";
     textoBoton = "Quitar";
@@ -62,6 +64,26 @@ function TarjetaSeccion({ seccion, elegida, alAlternar, alVerPrevia }) {
   let claseVacantes = "vacantes";
   if (Number(seccion.vacantes) === 0) {
     claseVacantes += " sin-cupo";
+  }
+
+  // Etiquetas discretas de disponibilidad (en grupo o individual)
+  let etiquetaEstado = null;
+  let etiquetaYaTienen = null;
+  if (evaluacion) {
+    if (modoGrupo) {
+      if (evaluacion.yaLaTienen.length > 0) {
+        const nombres = evaluacion.yaLaTienen.map(function (p) { return p.nombre; }).join(", ");
+        etiquetaYaTienen = <span className="estado-seccion ya-tiene">Ya la tiene: {nombres}</span>;
+      }
+      if (evaluacion.sinTope) {
+        etiquetaEstado = <span className="estado-seccion libre">Libre para todos</span>;
+      } else {
+        const conTope = evaluacion.topesCon.map(function (p) { return p.nombre; }).join(", ");
+        etiquetaEstado = <span className="estado-seccion con-tope">Tope con {conTope}</span>;
+      }
+    } else if (!elegida && !evaluacion.sinTope) {
+      etiquetaEstado = <span className="estado-seccion con-tope">Tope con tu horario</span>;
+    }
   }
 
   return (
@@ -79,6 +101,12 @@ function TarjetaSeccion({ seccion, elegida, alAlternar, alVerPrevia }) {
         <span className="nrc">NRC {seccion.nrc}</span>
         <button type="button" onClick={function () { alAlternar(seccion); }}>{textoBoton}</button>
       </div>
+      {(etiquetaEstado || etiquetaYaTienen) && (
+        <div className="seccion-estados">
+          {etiquetaEstado}
+          {etiquetaYaTienen}
+        </div>
+      )}
       <p className="profesor">{profesores}</p>
       <ul className="bloques">
         {resumenBloques(seccion).map(function (linea, i) {
@@ -102,8 +130,12 @@ function agrupar(resultados) {
 }
 
 export default function Buscador(props) {
-  const { cargando, errorCarga, consulta, buscado, resultados, total, elegidas, alBuscar, alAlternar, alVerPrevia } = props;
-  const { filtros, opciones, alFiltrar, alVerRequisitos } = props;
+  const {
+    cargando, errorCarga, consulta, buscado, resultados, total,
+    elegidas, alBuscar, alAlternar, alVerPrevia,
+    filtros, opciones, alFiltrar, alVerRequisitos,
+    soloSinTopes, alCambiarSoloSinTopes, mapaOcupacion, modoGrupo, textoBotonAgregar
+  } = props;
   const conFiltros = hayFiltros(filtros);
 
   function cambiarFiltro(nombre, valor) {
@@ -119,6 +151,27 @@ export default function Buscador(props) {
     return elegidas.some(function (s) { return s.nrc === nrc; });
   }
 
+  // Evalúa topes de cada resultado y filtra si "Solo sin topes" está activado
+  const { resultadosVisibles, evaluacionesPorNrc, ocultasPorTope } = useMemo(function () {
+    const mapaEval = new Map();
+    const visibles = [];
+    let ocultas = 0;
+    for (const s of resultados) {
+      const ev = mapaOcupacion && mapaOcupacion.length > 0
+        ? evaluarSeccionEnGrupo(s, mapaOcupacion)
+        : null;
+      if (ev) {
+        mapaEval.set(s.nrc, ev);
+      }
+      if (soloSinTopes && ev && !ev.sinTope) {
+        ocultas += 1;
+        continue;
+      }
+      visibles.push(s);
+    }
+    return { resultadosVisibles: visibles, evaluacionesPorNrc: mapaEval, ocultasPorTope: ocultas };
+  }, [resultados, mapaOcupacion, soloSinTopes]);
+
   // Contenido de la zona de resultados según el estado
   let contenido = <p className="ayuda">Escribe una sigla, como IIC2233, o parte del nombre del ramo o del profesor. También puedes elegir solo un filtro, por ejemplo un área FG, para ver todos sus cursos.</p>;
   let sinResultados = "No hay cursos con ese texto en 2027. Revisa la sigla o prueba con parte del nombre.";
@@ -133,15 +186,31 @@ export default function Buscador(props) {
     contenido = <p className="mensaje">Cargando cursos…</p>;
   } else if (buscado && resultados.length === 0) {
     contenido = <p className="mensaje">{sinResultados}</p>;
-  } else if (resultados.length > 0) {
+  } else if (buscado && resultadosVisibles.length === 0 && ocultasPorTope > 0) {
+    contenido = (
+      <div className="mensaje">
+        Todas las secciones encontradas ({ocultasPorTope}) tienen tope de horario.{" "}
+        <button
+          type="button"
+          className="enlace-inline"
+          onClick={function () { alCambiarSoloSinTopes(false); }}
+        >
+          Mostrar igual con topes
+        </button>
+      </div>
+    );
+  } else if (resultadosVisibles.length > 0) {
     contenido = (
       <>
-        <p className="ayuda solo-escritorio">Pasa el mouse sobre una sección para ver dónde caería en tu semana.</p>
+        <p className="ayuda solo-escritorio">Pasa el mouse sobre una sección para ver dónde caería en la semana.</p>
         <p className="ayuda solo-movil">Agrega secciones y revísalas en Mi horario, abajo.</p>
         {total > resultados.length && (
           <p className="mensaje">Se muestran {resultados.length} de {total} secciones. {textoAcotar}</p>
         )}
-        {agrupar(resultados).map(function ([sigla, secciones]) {
+        {soloSinTopes && ocultasPorTope > 0 && (
+          <p className="ayuda">Se ocultaron {ocultasPorTope} secciones con tope.</p>
+        )}
+        {agrupar(resultadosVisibles).map(function ([sigla, secciones]) {
           const primera = secciones[0];
           let cantidad = secciones.length + " secciones";
           if (secciones.length === 1) {
@@ -170,6 +239,9 @@ export default function Buscador(props) {
                     key={s.nrc}
                     seccion={s}
                     elegida={estaElegida(s.nrc)}
+                    evaluacion={evaluacionesPorNrc.get(s.nrc)}
+                    modoGrupo={modoGrupo}
+                    textoBotonAgregar={textoBotonAgregar}
                     alAlternar={alAlternar}
                     alVerPrevia={alVerPrevia}
                   />
@@ -218,6 +290,14 @@ export default function Buscador(props) {
           textoTodos="Todas"
           alCambiar={function (v) { cambiarFiltro("escuela", v); }}
         />
+        <label className="filtro-check">
+          <input
+            type="checkbox"
+            checked={soloSinTopes}
+            onChange={function (e) { alCambiarSoloSinTopes(e.target.checked); }}
+          />
+          <span>{modoGrupo ? "Solo sin topes para el grupo" : "Solo secciones sin tope"}</span>
+        </label>
         {conFiltros && (
           <button type="button" className="limpiar-filtros" onClick={function () { alFiltrar(SIN_FILTROS); }}>
             Quitar filtros

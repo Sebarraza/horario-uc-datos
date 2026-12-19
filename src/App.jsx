@@ -2,36 +2,41 @@
 =====================================================================
   PROPÓSITO
   - Ofrecer una forma cómoda de buscar cursos de la UC y armar
-    horarios tentativos para semestres futuros.
+    horarios tentativos individuales o en conjunto con amigos.
 
   DESCRIPCIÓN
   - Lee los cursos desde el JSON que se actualiza cada día en el repositorio
     horario-uc-datos.
   - Permite buscar por sigla o por nombre mientras se escribe.
-  - Permite filtrar por área de Formación General, campus y escuela.
+  - Permite filtrar por área de Formación General, campus, escuela y
+    opcionalmente solo secciones sin topes.
   - Muestra los requisitos de cada ramo en un cuadro aparte; el archivo
     de requisitos se descarga recién la primera vez que se abre uno.
   - Al pasar el mouse sobre una sección, se ve dónde caería en la semana.
   - Avisa cuando dos clases chocan y suma los créditos.
   - Guarda varios horarios en el navegador para compararlos.
+  - Permite crear o unirse a una sala de Horario en conjunto en tiempo
+    real con un link fijo (?sala=...).
   - En el celular separa la búsqueda y el horario en dos vistas, con una
     barra inferior para cambiar entre ellas.
 =====================================================================
 */
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Encabezado from "./componentes/Encabezado.jsx";
 import Buscador from "./componentes/Buscador.jsx";
+import BarraGrupo from "./componentes/BarraGrupo.jsx";
 import Grilla from "./componentes/Grilla.jsx";
 import Resumen from "./componentes/Resumen.jsx";
 import useHorariosGuardados from "./useHorariosGuardados.js";
+import useSalaConjunta from "./useSalaConjunta.js";
 import Requisitos from "./componentes/Requisitos.jsx";
 import { prepararCursos, buscarSecciones, opcionesFiltros, hayFiltros, SIN_FILTROS } from "./datos.js";
-import { armarCeldas } from "./horario.js";
+import { armarCeldas, armarCeldasGrupo, crearMapaOcupacion } from "./horario.js";
 
-// Dirección del listado de cursos que el bot actualiza cada día a las 5 AM
 // Requisitos de cada ramo (prerrequisitos, restricciones y equivalencias)
 const URL_REQUISITOS = "https://raw.githubusercontent.com/sheinkzx/horario-uc-datos/main/requisitos.json";
 
+// Dirección del listado de cursos que el bot actualiza cada día a las 5 AM
 const URL_CURSOS = "https://raw.githubusercontent.com/sheinkzx/horario-uc-datos/main/cursos202720.json";
 
 // Máximo de secciones que se muestran por búsqueda
@@ -46,6 +51,7 @@ export default function App() {
   const [buscado, setBuscado] = useState(false);
   const [vistaPrevia, setVistaPrevia] = useState(null);
   const [filtros, setFiltros] = useState(SIN_FILTROS);
+  const [soloSinTopes, setSoloSinTopes] = useState(false);
   // Ramo cuyo cuadro de requisitos está abierto (null si no hay ninguno)
   const [ramoRequisitos, setRamoRequisitos] = useState(null);
   const [requisitos, setRequisitos] = useState(null);
@@ -73,20 +79,83 @@ export default function App() {
       });
   }, []);
 
-  const lista = useMemo(function () {
-    const actual = guardado.horarios[guardado.activo];
-    if (!indice) {
-      return actual;
+  // Índice rápido NRC -> sección actualizada del JSON
+  const porNrc = useMemo(function () {
+    const mapa = new Map();
+    if (indice) {
+      for (const item of indice) {
+        mapa.set(item.seccion.nrc, item.seccion);
+      }
     }
-    // Actualiza secciones guardadas antes con los datos frescos del JSON (por ejemplo, fechas de evaluaciones)
-    const porNrc = new Map();
-    for (const item of indice) {
-      porNrc.set(item.seccion.nrc, item.seccion);
+    return mapa;
+  }, [indice]);
+
+  // Ref para sincronizar cambios remotos de la sala hacia mi horario local sin ciclos
+  const porNrcRef = useRef(porNrc);
+  porNrcRef.current = porNrc;
+  const nrcsPendientesRemotos = useRef(null);
+
+  const aplicarNrcsRemotosAMiHorario = useCallback(function (nrcs) {
+    const mapa = porNrcRef.current;
+    if (mapa.size === 0) {
+      nrcsPendientesRemotos.current = nrcs;
+      return;
+    }
+    const secciones = [];
+    for (const nrc of nrcs) {
+      const s = mapa.get(nrc);
+      if (s) {
+        secciones.push(s);
+      }
+    }
+    setGuardado(function (previo) {
+      const actual = previo.horarios[previo.activo] || [];
+      const firmaActual = actual.map(function (s) { return s.nrc; }).join(",");
+      const firmaNueva = secciones.map(function (s) { return s.nrc; }).join(",");
+      if (firmaActual === firmaNueva) {
+        return previo;
+      }
+      const horarios = { ...previo.horarios };
+      horarios[previo.activo] = secciones;
+      return { ...previo, horarios: horarios };
+    });
+  }, [setGuardado]);
+
+  // Si llegaron NRCs remotos antes de que terminara de cargar el JSON de cursos, los aplicamos al cargar
+  useEffect(function () {
+    if (porNrc.size > 0 && nrcsPendientesRemotos.current) {
+      const pendientes = nrcsPendientesRemotos.current;
+      nrcsPendientesRemotos.current = null;
+      aplicarNrcsRemotosAMiHorario(pendientes);
+    }
+  }, [porNrc, aplicarNrcsRemotosAMiHorario]);
+
+  const sala = useSalaConjunta({
+    alCambiarMisNrcsRemotos: aplicarNrcsRemotosAMiHorario
+  });
+
+  // Permite alternar entre ver tu horario personal y el Horario en conjunto sin salir de la sala
+  const [viendoGrupo, setViendoGrupo] = useState(function () {
+    return Boolean(sala.salaId);
+  });
+  // Formulario global abierto desde el encabezado: "" | "crear" | "entrar"
+  const [accionGrupo, setAccionGrupo] = useState("");
+
+  useEffect(function () {
+    if (!sala.salaId) {
+      setViendoGrupo(false);
+    }
+  }, [sala.salaId]);
+
+  const lista = useMemo(function () {
+    const actual = guardado.horarios[guardado.activo] || [];
+    if (porNrc.size === 0) {
+      return actual;
     }
     return actual.map(function (s) {
       return porNrc.get(s.nrc) || s;
     });
-  }, [guardado, indice]);
+  }, [guardado, porNrc]);
 
   // Opciones de los menús de filtro, calculadas una vez al cargar los cursos
   const opciones = useMemo(function () {
@@ -96,9 +165,55 @@ export default function App() {
     return opcionesFiltros(indice);
   }, [indice]);
 
-  const { celdas, topes } = useMemo(function () {
-    return armarCeldas(lista, vistaPrevia);
-  }, [lista, vistaPrevia]);
+  // Participantes visibles de la sala resueltos a secciones completas
+  const modoGrupo = Boolean(viendoGrupo && sala.estado === "conectado" && sala.integrantes.length > 0);
+
+  const participantesVisibles = useMemo(function () {
+    if (!modoGrupo) {
+      return [];
+    }
+    const localesPorNrc = new Map();
+    for (const s of lista) {
+      localesPorNrc.set(s.nrc, s);
+    }
+    return sala.integrantesVisibles.map(function (persona) {
+      const secciones = [];
+      for (const nrc of persona.nrcs) {
+        const s = porNrc.get(nrc) || localesPorNrc.get(nrc);
+        if (s) {
+          secciones.push(s);
+        }
+      }
+      return {
+        id: persona.id,
+        nombre: persona.nombre,
+        color: persona.color,
+        esYo: persona.esYo,
+        secciones: secciones
+      };
+    });
+  }, [modoGrupo, sala.integrantesVisibles, porNrc, lista]);
+
+  const { celdas, topes, libres, ramosComunes } = useMemo(function () {
+    if (modoGrupo) {
+      return armarCeldasGrupo(participantesVisibles, vistaPrevia);
+    }
+    const individual = armarCeldas(lista, vistaPrevia);
+    return { celdas: individual.celdas, topes: individual.topes, libres: null, ramosComunes: [] };
+  }, [modoGrupo, participantesVisibles, lista, vistaPrevia]);
+
+  // Mapa de ocupación para el filtro "Solo sin topes" y las etiquetas del buscador
+  const mapaOcupacion = useMemo(function () {
+    if (modoGrupo) {
+      return crearMapaOcupacion(participantesVisibles);
+    }
+    if (lista.length === 0) {
+      return [];
+    }
+    return crearMapaOcupacion([
+      { id: "yo", nombre: "Tú", color: 0, esYo: true, secciones: lista }
+    ]);
+  }, [modoGrupo, participantesVisibles, lista]);
 
   function buscar(texto, filtrosUsados) {
     if (filtrosUsados === undefined) {
@@ -162,24 +277,76 @@ export default function App() {
     buscar(consulta, nuevos);
   }
 
-  function alternar(seccion) {
-    setGuardado(function (previo) {
-      const actual = previo.horarios[previo.activo];
-      let nueva = actual.filter(function (s) { return s.nrc !== seccion.nrc; });
-      if (nueva.length === actual.length) {
-        // Si ya hay otra sección del mismo ramo, se reemplaza
-        nueva = actual.slice();
-        const mismoRamo = nueva.findIndex(function (s) { return s.sigla === seccion.sigla; });
-        if (mismoRamo !== -1) {
-          nueva.splice(mismoRamo, 1, seccion);
-        } else {
-          nueva.push(seccion);
+  function calcularSiguienteListaLocal(actual, seccion, forzarAccion) {
+    const tieneNrc = actual.some(function (s) { return s.nrc === seccion.nrc; });
+    const quitar = forzarAccion === "quitar" || (forzarAccion !== "agregar" && tieneNrc);
+    if (quitar) {
+      return actual.filter(function (s) { return s.nrc !== seccion.nrc; });
+    }
+    if (tieneNrc) {
+      return actual;
+    }
+    const nueva = actual.slice();
+    const mismoRamo = nueva.findIndex(function (s) { return s.sigla === seccion.sigla; });
+    if (mismoRamo !== -1) {
+      nueva.splice(mismoRamo, 1, seccion);
+    } else {
+      nueva.push(seccion);
+    }
+    return nueva;
+  }
+
+  function alternar(seccion, soloLocal) {
+    const enSalaActiva = Boolean(!soloLocal && sala.estoyEnSala && modoGrupo);
+
+    if (enSalaActiva) {
+      const objetivos = sala.destinoAgregar === "todos"
+        ? participantesVisibles
+        : participantesVisibles.filter(function (p) { return p.esYo; });
+
+      // Si todos los objetivos ya tienen esta sección, se quita; si no, se agrega a todos los objetivos
+      const todosLaTienen = objetivos.length > 0 && objetivos.every(function (p) {
+        return p.secciones.some(function (s) { return s.nrc === seccion.nrc; });
+      });
+      const accion = todosLaTienen ? "quitar" : "agregar";
+
+      const nrcsPorId = {};
+      let meIncluye = false;
+      for (const persona of objetivos) {
+        if (persona.esYo) {
+          meIncluye = true;
         }
+        const siguienteSecciones = calcularSiguienteListaLocal(persona.secciones, seccion, accion);
+        nrcsPorId[persona.id] = siguienteSecciones.map(function (s) { return s.nrc; });
       }
+
+      if (meIncluye) {
+        setGuardado(function (previo) {
+          const actual = previo.horarios[previo.activo] || [];
+          const nueva = calcularSiguienteListaLocal(actual, seccion, accion);
+          const horarios = { ...previo.horarios };
+          horarios[previo.activo] = nueva;
+          return { ...previo, horarios: horarios };
+        });
+      }
+      sala.guardarNrcsMultiples(nrcsPorId);
+      setVistaPrevia(null);
+      return;
+    }
+
+    // Modo individual (o quitar desde "Mis cursos")
+    let nuevaListaNrcs = null;
+    setGuardado(function (previo) {
+      const actual = previo.horarios[previo.activo] || [];
+      const nueva = calcularSiguienteListaLocal(actual, seccion);
+      nuevaListaNrcs = nueva.map(function (s) { return s.nrc; });
       const horarios = { ...previo.horarios };
       horarios[previo.activo] = nueva;
       return { ...previo, horarios: horarios };
     });
+    if (sala.estoyEnSala && nuevaListaNrcs) {
+      sala.guardarNrcsMultiples({ [sala.miId]: nuevaListaNrcs });
+    }
     setVistaPrevia(null);
   }
 
@@ -196,9 +363,14 @@ export default function App() {
   }
 
   function elegirHorario(nombre) {
+    setViendoGrupo(false);
     setGuardado(function (previo) {
       return { ...previo, activo: nombre };
     });
+    if (sala.estoyEnSala && guardado.horarios[nombre]) {
+      const nrcs = guardado.horarios[nombre].map(function (s) { return s.nrc; });
+      sala.guardarNrcsMultiples({ [sala.miId]: nrcs });
+    }
   }
 
   function copiarHorario() {
@@ -231,6 +403,37 @@ export default function App() {
     });
   }
 
+  // En modo grupo "Para todos", una sección se marca elegida si todos los visibles la tienen
+  const elegidasBuscador = useMemo(function () {
+    if (modoGrupo && sala.estoyEnSala && sala.destinoAgregar === "todos" && participantesVisibles.length > 0) {
+      const primero = participantesVisibles[0].secciones;
+      return primero.filter(function (s) {
+        return participantesVisibles.every(function (p) {
+          return p.secciones.some(function (x) { return x.nrc === s.nrc; });
+        });
+      });
+    }
+    return lista;
+  }, [modoGrupo, sala.estoyEnSala, sala.destinoAgregar, participantesVisibles, lista]);
+
+  const textoBotonAgregar = modoGrupo && sala.estoyEnSala && sala.destinoAgregar === "todos" && participantesVisibles.length > 1
+    ? "Agregar a todos"
+    : "Agregar";
+
+  function elegirSala(id) {
+    setAccionGrupo("");
+    if (sala.salaId !== id) {
+      sala.abrirSala(id);
+    }
+    setViendoGrupo(true);
+    setVistaMovil("horario");
+  }
+
+  function alternarAccionGrupo(tipo) {
+    setAccionGrupo(function (prev) { return prev === tipo ? "" : tipo; });
+    setVistaMovil("horario");
+  }
+
   return (
     <div className="pagina">
       <Encabezado
@@ -239,6 +442,13 @@ export default function App() {
         alElegir={elegirHorario}
         alCopiar={copiarHorario}
         alBorrar={borrarHorario}
+        salasGuardadas={sala.salasGuardadas}
+        salaActivaId={sala.salaId}
+        viendoGrupo={viendoGrupo}
+        alElegirSala={elegirSala}
+        alNuevoGrupo={function () { alternarAccionGrupo("crear"); }}
+        alEntrarGrupo={function () { alternarAccionGrupo("entrar"); }}
+        accionGrupoActiva={accionGrupo}
       />
       <main className={"vista-" + vistaMovil}>
         <Buscador
@@ -248,18 +458,42 @@ export default function App() {
           buscado={buscado}
           resultados={resultados}
           total={totalResultados}
-          elegidas={lista}
+          elegidas={elegidasBuscador}
           alBuscar={buscar}
           filtros={filtros}
           opciones={opciones}
           alFiltrar={filtrar}
           alVerRequisitos={verRequisitos}
-          alAlternar={alternar}
+          alAlternar={function (s) { alternar(s, false); }}
           alVerPrevia={setVistaPrevia}
+          soloSinTopes={soloSinTopes}
+          alCambiarSoloSinTopes={setSoloSinTopes}
+          mapaOcupacion={mapaOcupacion}
+          modoGrupo={modoGrupo}
+          textoBotonAgregar={textoBotonAgregar}
         />
         <section className="semana" aria-label="Mi horario">
-          <Grilla celdas={celdas} topes={topes} />
-          <Resumen lista={lista} alQuitar={alternar} alBuscar={buscarDesdeResumen} />
+          <BarraGrupo
+            sala={sala}
+            listaActual={lista}
+            viendoGrupo={viendoGrupo}
+            alCambiarVistaGrupo={setViendoGrupo}
+            accionGrupo={accionGrupo}
+            alCerrarAccionGrupo={function () { setAccionGrupo(""); }}
+          />
+          <Grilla
+            celdas={celdas}
+            topes={topes}
+            modoGrupo={modoGrupo}
+            libres={libres}
+            participantes={participantesVisibles}
+            ramosComunes={ramosComunes}
+          />
+          <Resumen
+            lista={lista}
+            alQuitar={function (s) { alternar(s, true); }}
+            alBuscar={buscarDesdeResumen}
+          />
         </section>
       </main>
       {ramoRequisitos && (
@@ -285,7 +519,7 @@ export default function App() {
           aria-pressed={vistaMovil === "horario"}
           onClick={function () { cambiarVistaMovil("horario"); }}
         >
-          Mi horario
+          {modoGrupo ? "Grupo" : "Mi horario"}
           {lista.length > 0 && <span className="contador">{lista.length}</span>}
         </button>
       </nav>

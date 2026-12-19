@@ -488,3 +488,269 @@ export function generarICS(fechadas) {
   lineas.push("END:VCALENDAR");
   return lineas.join("\r\n");
 }
+
+// =====================================================================
+//  HORARIO EN CONJUNTO (MÚLTIPLES INTEGRANTES)
+// =====================================================================
+
+export function inicialesNombre(nombre) {
+  const partes = (nombre || "?").trim().split(/\s+/).filter(Boolean);
+  if (partes.length === 0) {
+    return "?";
+  }
+  if (partes.length === 1) {
+    return partes[0].slice(0, 2).toUpperCase();
+  }
+  return (partes[0][0] + partes[1][0]).toUpperCase();
+}
+
+// Devuelve los pares [moduloIdx, diaIdx] que pisa una sección en la semana
+function celdasDeSeccion(seccion) {
+  const ocupadas = [];
+  const vistas = new Set();
+  for (const b of bloquesSemanales(seccion)) {
+    const inicio = aMinutos(b.inicio);
+    const fin = aMinutos(b.fin);
+    for (const d of b.dias) {
+      if (d > 5) {
+        continue;
+      }
+      MODULOS.forEach(function (modulo, m) {
+        if (inicio < aMinutos(modulo.fin) && fin > aMinutos(modulo.inicio)) {
+          const clave = m + "-" + d;
+          if (!vistas.has(clave)) {
+            vistas.add(clave);
+            ocupadas.push([m, d]);
+          }
+        }
+      });
+    }
+  }
+  return ocupadas;
+}
+
+// Arma la grilla semanal combinando varios integrantes, agrupando ramos en común
+export function armarCeldasGrupo(participantes, vistaPrevia) {
+  const celdas = MODULOS.map(function () {
+    return DIAS.map(function () { return []; });
+  });
+
+  // 1. Agrega clases reales de cada integrante, agrupando el mismo NRC en una sola tarjeta
+  for (const persona of participantes) {
+    const dueno = {
+      id: persona.id,
+      nombre: persona.nombre,
+      color: persona.color,
+      esYo: persona.esYo
+    };
+    for (const s of persona.secciones) {
+      for (const b of bloquesSemanales(s)) {
+        const inicio = aMinutos(b.inicio);
+        const fin = aMinutos(b.fin);
+        for (const d of b.dias) {
+          if (d > 5) {
+            continue;
+          }
+          MODULOS.forEach(function (modulo, m) {
+            const pisaModulo = inicio < aMinutos(modulo.fin) && fin > aMinutos(modulo.inicio);
+            if (!pisaModulo) {
+              return;
+            }
+            const existente = celdas[m][d].find(function (e) {
+              return !e.esVista && e.seccion.nrc === s.nrc && e.bloque.tipoNombre === b.tipoNombre && e.bloque.inicio === b.inicio;
+            });
+            if (existente) {
+              const yaEsta = existente.duenos.some(function (x) { return x.id === dueno.id; });
+              if (!yaEsta) {
+                existente.duenos.push(dueno);
+              }
+            } else {
+              celdas[m][d].push({
+                seccion: s,
+                bloque: b,
+                categoria: categoriaTipo(b.tipoNombre),
+                duenos: [dueno],
+                enComun: false,
+                todos: false,
+                esVista: false,
+                tope: false
+              });
+            }
+          });
+        }
+      }
+    }
+  }
+
+  // 2. Marca ramos en común, detecta topes por persona y calcula bloques libres para todos
+  const topes = [];
+  const libres = MODULOS.map(function () {
+    return DIAS.map(function () { return false; });
+  });
+
+  celdas.forEach(function (fila, m) {
+    fila.forEach(function (celda, d) {
+      libres[m][d] = celda.length === 0;
+
+      // Topes reales: una misma persona con 2+ NRCs distintos en el mismo bloque
+      const nrcsPorPersona = new Map();
+      const siglasPorPersona = new Map();
+      for (const e of celda) {
+        e.enComun = e.duenos.length > 1;
+        e.todos = participantes.length > 1 && e.duenos.length === participantes.length;
+        for (const dueno of e.duenos) {
+          if (!nrcsPorPersona.has(dueno.id)) {
+            nrcsPorPersona.set(dueno.id, new Set());
+            siglasPorPersona.set(dueno.id, { nombre: dueno.nombre, siglas: [] });
+          }
+          if (!nrcsPorPersona.get(dueno.id).has(e.seccion.nrc)) {
+            nrcsPorPersona.get(dueno.id).add(e.seccion.nrc);
+            siglasPorPersona.get(dueno.id).siglas.push(e.seccion.sigla + "-" + e.seccion.seccion);
+          }
+        }
+      }
+
+      const personasConTope = new Set();
+      for (const [personaId, conjunto] of nrcsPorPersona.entries()) {
+        if (conjunto.size > 1) {
+          personasConTope.add(personaId);
+          const info = siglasPorPersona.get(personaId);
+          topes.push({
+            dia: d,
+            modulo: MODULOS[m].numero,
+            persona: info.nombre,
+            siglas: info.siglas
+          });
+        }
+      }
+
+      for (const e of celda) {
+        e.tope = e.duenos.some(function (dueno) { return personasConTope.has(dueno.id); });
+      }
+    });
+  });
+
+  // 3. Agrega vista previa del buscador y marca si choca con alguien del grupo
+  if (vistaPrevia) {
+    const yaEnTodos = participantes.length > 0 && participantes.every(function (p) {
+      return p.secciones.some(function (s) { return s.nrc === vistaPrevia.nrc; });
+    });
+    if (!yaEnTodos) {
+      for (const b of bloquesSemanales(vistaPrevia)) {
+        const inicio = aMinutos(b.inicio);
+        const fin = aMinutos(b.fin);
+        for (const d of b.dias) {
+          if (d > 5) {
+            continue;
+          }
+          MODULOS.forEach(function (modulo, m) {
+            const pisaModulo = inicio < aMinutos(modulo.fin) && fin > aMinutos(modulo.inicio);
+            const repetida = celdas[m][d].some(function (e) { return e.esVista && e.bloque === b; });
+            if (pisaModulo && !repetida) {
+              const choca = celdas[m][d].some(function (e) {
+                return !e.esVista && e.seccion.nrc !== vistaPrevia.nrc;
+              });
+              celdas[m][d].push({
+                seccion: vistaPrevia,
+                bloque: b,
+                categoria: categoriaTipo(b.tipoNombre),
+                duenos: [],
+                enComun: false,
+                todos: false,
+                esVista: true,
+                tope: choca
+              });
+            }
+          });
+        }
+      }
+    }
+  }
+
+  // 4. Recopila ramos compartidos (mismo NRC en 2+ integrantes visibles)
+  const porNrc = new Map();
+  for (const persona of participantes) {
+    const dueno = {
+      id: persona.id,
+      nombre: persona.nombre,
+      color: persona.color,
+      esYo: persona.esYo
+    };
+    for (const s of persona.secciones) {
+      if (!porNrc.has(s.nrc)) {
+        porNrc.set(s.nrc, { seccion: s, duenos: [] });
+      }
+      porNrc.get(s.nrc).duenos.push(dueno);
+    }
+  }
+  const ramosComunes = Array.from(porNrc.values())
+    .filter(function (item) { return item.duenos.length >= 2; })
+    .sort(function (a, b) { return a.seccion.sigla.localeCompare(b.seccion.sigla); });
+
+  return { celdas: celdas, topes: topes, libres: libres, ramosComunes: ramosComunes };
+}
+
+// Precalcula qué celdas ocupa cada persona para evaluar rápido topes en el buscador
+export function crearMapaOcupacion(participantes) {
+  return participantes.map(function (persona) {
+    const celdas = new Map(); // "m-d" -> Set(sigla)
+    const nrcs = new Set();
+    for (const s of persona.secciones) {
+      nrcs.add(s.nrc);
+      for (const [m, d] of celdasDeSeccion(s)) {
+        const clave = m + "-" + d;
+        if (!celdas.has(clave)) {
+          celdas.set(clave, new Set());
+        }
+        celdas.get(clave).add(s.sigla);
+      }
+    }
+    return {
+      id: persona.id,
+      nombre: persona.nombre,
+      color: persona.color,
+      esYo: persona.esYo,
+      celdas: celdas,
+      nrcs: nrcs
+    };
+  });
+}
+
+// Evalúa una sección frente al mapa de ocupación (sirve tanto solo como en grupo)
+export function evaluarSeccionEnGrupo(seccion, mapaOcupacion) {
+  const yaLaTienen = [];
+  const topesCon = [];
+  const celdasSeccion = celdasDeSeccion(seccion);
+
+  for (const persona of mapaOcupacion) {
+    if (persona.nrcs.has(seccion.nrc)) {
+      yaLaTienen.push(persona);
+      continue;
+    }
+    let choca = false;
+    for (const [m, d] of celdasSeccion) {
+      const siglasEnCelda = persona.celdas.get(m + "-" + d);
+      if (siglasEnCelda) {
+        // Si solo está la misma sigla, al agregar esta sección se reemplaza la anterior
+        for (const sigla of siglasEnCelda) {
+          if (sigla !== seccion.sigla) {
+            choca = true;
+            break;
+          }
+        }
+      }
+      if (choca) {
+        break;
+      }
+    }
+    if (choca) {
+      topesCon.push(persona);
+    }
+  }
+
+  return {
+    sinTope: topesCon.length === 0,
+    topesCon: topesCon,
+    yaLaTienen: yaLaTienen
+  };
+}
