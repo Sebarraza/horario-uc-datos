@@ -373,35 +373,66 @@ export default function App() {
     }
   }
 
-  function copiarHorario() {
+  function siguienteNombreHorario(horarios) {
+    const letras = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    for (const letra of letras) {
+      if (!horarios["Horario " + letra]) {
+        return "Horario " + letra;
+      }
+    }
+    let numero = 27;
+    while (horarios["Horario " + numero]) {
+      numero += 1;
+    }
+    return "Horario " + numero;
+  }
+
+  function crearHorario() {
+    setViendoGrupo(false);
     setGuardado(function (previo) {
-      const letras = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
-      let nombre = "";
-      for (const letra of letras) {
-        if (!previo.horarios["Horario " + letra]) {
-          nombre = "Horario " + letra;
-          break;
-        }
-      }
-      if (!nombre) {
-        return previo;
-      }
+      const nombre = siguienteNombreHorario(previo.horarios);
       const horarios = { ...previo.horarios };
-      horarios[nombre] = previo.horarios[previo.activo].slice();
+      horarios[nombre] = [];
       return { horarios: horarios, activo: nombre };
     });
   }
 
-  function borrarHorario() {
-    if (!confirm("¿Borrar " + guardado.activo + "?")) {
+  function copiarHorario() {
+    setViendoGrupo(false);
+    setGuardado(function (previo) {
+      const nombre = siguienteNombreHorario(previo.horarios);
+      const horarios = { ...previo.horarios };
+      horarios[nombre] = (previo.horarios[previo.activo] || []).slice();
+      return { horarios: horarios, activo: nombre };
+    });
+  }
+
+  function borrarHorario(nombreObjetivo) {
+    const objetivo = typeof nombreObjetivo === "string" ? nombreObjetivo : guardado.activo;
+    if (!guardado.horarios[objetivo] || Object.keys(guardado.horarios).length <= 1) {
+      return;
+    }
+    if (!confirm("¿Borrar " + objetivo + "?")) {
       return;
     }
     setGuardado(function (previo) {
+      if (!previo.horarios[objetivo] || Object.keys(previo.horarios).length <= 1) {
+        return previo;
+      }
       const horarios = { ...previo.horarios };
-      delete horarios[previo.activo];
-      return { horarios: horarios, activo: Object.keys(horarios)[0] };
+      delete horarios[objetivo];
+      const siguienteActivo = previo.activo === objetivo ? Object.keys(horarios)[0] : previo.activo;
+      return { horarios: horarios, activo: siguienteActivo };
     });
   }
+
+  const conteosHorarios = useMemo(function () {
+    const conteos = {};
+    for (const [nombre, secciones] of Object.entries(guardado.horarios)) {
+      conteos[nombre] = Array.isArray(secciones) ? secciones.length : 0;
+    }
+    return conteos;
+  }, [guardado.horarios]);
 
   // En modo grupo "Para todos", una sección se marca elegida si todos los visibles la tienen
   const elegidasBuscador = useMemo(function () {
@@ -438,8 +469,10 @@ export default function App() {
     <div className="pagina">
       <Encabezado
         nombres={Object.keys(guardado.horarios)}
+        conteosHorarios={conteosHorarios}
         activo={guardado.activo}
         alElegir={elegirHorario}
+        alCrear={crearHorario}
         alCopiar={copiarHorario}
         alBorrar={borrarHorario}
         salasGuardadas={sala.salasGuardadas}
