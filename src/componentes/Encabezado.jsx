@@ -172,17 +172,6 @@ export default function Encabezado({
                           </span>
                         )}
                       </button>
-                      {nombres.length > 1 && (
-                        <button
-                          type="button"
-                          className="acordeon-borrar"
-                          title={"Borrar " + nombre}
-                          aria-label={"Borrar " + nombre}
-                          onClick={function () { alBorrar(nombre); }}
-                        >
-                          <IconoBasura />
-                        </button>
-                      )}
                     </li>
                   );
                 })}

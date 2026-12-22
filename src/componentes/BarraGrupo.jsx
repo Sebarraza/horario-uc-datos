@@ -18,7 +18,7 @@ import { useEffect, useState } from "react";
 import { urlDeSala } from "../useSalaConjunta.js";
 
 export default function BarraGrupo({
-  sala, listaActual, viendoGrupo, alCambiarVistaGrupo,
+  sala, horariosPersonales, nombreHorarioActivo, viendoGrupo, alCambiarVistaGrupo,
   accionGrupo, alCerrarAccionGrupo
 }) {
   const [edicionInterna, setEdicionInterna] = useState(""); // "" | "renombrar" | "renombrar-grupo"
@@ -28,10 +28,26 @@ export default function BarraGrupo({
   const [copiado, setCopiado] = useState(false);
   const [ocupado, setOcupado] = useState(false);
 
+  const nombresHorarios = Object.keys(horariosPersonales || {});
+  const hayMultiplesHorarios = nombresHorarios.length > 1;
+
+  function calcularHorarioPorDefecto() {
+    if (nombreHorarioActivo && (horariosPersonales?.[nombreHorarioActivo] || []).length > 0) {
+      return nombreHorarioActivo;
+    }
+    const primeroConCursos = nombresHorarios.find(function (nombre) {
+      return (horariosPersonales?.[nombre] || []).length > 0;
+    });
+    return primeroConCursos || "";
+  }
+
+  const [horarioElegido, setHorarioElegido] = useState(calcularHorarioPorDefecto);
+
   useEffect(function () {
     if (accionGrupo === "crear") {
       setNombreInput(sala.miNombre || "");
       setTituloGrupoInput("");
+      setHorarioElegido(calcularHorarioPorDefecto());
       setEdicionInterna("");
     } else if (accionGrupo === "entrar") {
       setLinkInput("");
@@ -39,13 +55,77 @@ export default function BarraGrupo({
     }
   }, [accionGrupo, sala.miNombre]);
 
-  const nrcsActuales = listaActual.map(function (s) { return s.nrc; });
+  useEffect(function () {
+    if (sala.salaId && !sala.estoyEnSala) {
+      setHorarioElegido(calcularHorarioPorDefecto());
+    }
+  }, [sala.salaId, sala.estoyEnSala]);
+
+  // Si el horario seleccionado fue borrado, volvemos a vacío
+  const horarioValido = horarioElegido && horariosPersonales?.[horarioElegido] ? horarioElegido : "";
+  const seccionesElegidas = horarioValido ? horariosPersonales[horarioValido] : [];
+  const nrcsIniciales = seccionesElegidas.map(function (s) { return s.nrc; });
   const tituloActual = sala.salaActualInfo?.titulo || "Horario en conjunto";
+  const etiquetaHorario = nombreHorarioActivo || "tu horario actual";
+  const cantidadHorarioUnico = (horariosPersonales?.[nombreHorarioActivo] || []).length;
+
+  function etiquetaOpcionHorario(nombre) {
+    const cantidad = (horariosPersonales?.[nombre] || []).length;
+    const detalle = cantidad === 0
+      ? "vacío"
+      : cantidad === 1
+        ? "1 curso"
+        : cantidad + " cursos";
+    return nombre + " (" + detalle + ")";
+  }
+
+  function renderSelectorHorario(textoEtiqueta) {
+    if (hayMultiplesHorarios) {
+      return (
+        <label className="grupo-selector-horario">
+          <span>{textoEtiqueta}</span>
+          <select
+            value={horarioValido}
+            onChange={function (e) { setHorarioElegido(e.target.value); }}
+          >
+            {nombresHorarios.map(function (nombre) {
+              return (
+                <option key={nombre} value={nombre}>
+                  {etiquetaOpcionHorario(nombre)}
+                </option>
+              );
+            })}
+            <option value="">Ninguno (empezar vacío)</option>
+          </select>
+          <span className="ayuda">
+            Se copiarán sus cursos al grupo; los cambios en el grupo no afectan tus horarios personales.
+          </span>
+        </label>
+      );
+    }
+    if (cantidadHorarioUnico > 0) {
+      return (
+        <label className="grupo-check">
+          <input
+            type="checkbox"
+            checked={Boolean(horarioValido)}
+            onChange={function (e) {
+              setHorarioElegido(e.target.checked ? nombreHorarioActivo : "");
+            }}
+          />
+          <span>
+            Empezar con los cursos de {etiquetaHorario} ({cantidadHorarioUnico}). Los cambios del grupo no afectan tus horarios personales.
+          </span>
+        </label>
+      );
+    }
+    return null;
+  }
 
   async function manejarCrear(e) {
     e.preventDefault();
     setOcupado(true);
-    const id = await sala.crearSala(nombreInput, nrcsActuales, tituloGrupoInput);
+    const id = await sala.crearSala(nombreInput, nrcsIniciales, tituloGrupoInput);
     setOcupado(false);
     if (id) {
       setTituloGrupoInput("");
@@ -67,7 +147,7 @@ export default function BarraGrupo({
   async function manejarUnirme(e) {
     e.preventDefault();
     setOcupado(true);
-    const ok = await sala.unirmeASalaActual(nombreInput, nrcsActuales, tituloGrupoInput);
+    const ok = await sala.unirmeASalaActual(nombreInput, nrcsIniciales, tituloGrupoInput);
     setOcupado(false);
     if (ok) {
       setTituloGrupoInput("");
@@ -162,6 +242,7 @@ export default function BarraGrupo({
           >
             {ocupado ? "Creando…" : "Crear grupo"}
           </button>
+          {renderSelectorHorario("Horario para mostrar en el grupo")}
         </form>
       )}
 
@@ -270,8 +351,13 @@ export default function BarraGrupo({
               maxLength={28}
             />
             <button type="submit" className="boton-grupo primario" disabled={ocupado}>
-              {ocupado ? "Uniéndose…" : "Unirme con mi horario"}
+              {ocupado
+                ? "Uniéndose…"
+                : horarioValido && nrcsIniciales.length > 0
+                  ? "Unirme con " + horarioValido
+                  : "Unirme al grupo"}
             </button>
+            {renderSelectorHorario("Horario para mostrar al unirte")}
           </form>
           {sala.error && <p className="mensaje error grupo-mensaje">{sala.error}</p>}
         </section>

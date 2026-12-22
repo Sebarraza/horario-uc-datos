@@ -21,7 +21,7 @@
     barra inferior para cambiar entre ellas.
 =====================================================================
 */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Encabezado from "./componentes/Encabezado.jsx";
 import Buscador from "./componentes/Buscador.jsx";
 import BarraGrupo from "./componentes/BarraGrupo.jsx";
@@ -90,49 +90,7 @@ export default function App() {
     return mapa;
   }, [indice]);
 
-  // Ref para sincronizar cambios remotos de la sala hacia mi horario local sin ciclos
-  const porNrcRef = useRef(porNrc);
-  porNrcRef.current = porNrc;
-  const nrcsPendientesRemotos = useRef(null);
-
-  const aplicarNrcsRemotosAMiHorario = useCallback(function (nrcs) {
-    const mapa = porNrcRef.current;
-    if (mapa.size === 0) {
-      nrcsPendientesRemotos.current = nrcs;
-      return;
-    }
-    const secciones = [];
-    for (const nrc of nrcs) {
-      const s = mapa.get(nrc);
-      if (s) {
-        secciones.push(s);
-      }
-    }
-    setGuardado(function (previo) {
-      const actual = previo.horarios[previo.activo] || [];
-      const firmaActual = actual.map(function (s) { return s.nrc; }).join(",");
-      const firmaNueva = secciones.map(function (s) { return s.nrc; }).join(",");
-      if (firmaActual === firmaNueva) {
-        return previo;
-      }
-      const horarios = { ...previo.horarios };
-      horarios[previo.activo] = secciones;
-      return { ...previo, horarios: horarios };
-    });
-  }, [setGuardado]);
-
-  // Si llegaron NRCs remotos antes de que terminara de cargar el JSON de cursos, los aplicamos al cargar
-  useEffect(function () {
-    if (porNrc.size > 0 && nrcsPendientesRemotos.current) {
-      const pendientes = nrcsPendientesRemotos.current;
-      nrcsPendientesRemotos.current = null;
-      aplicarNrcsRemotosAMiHorario(pendientes);
-    }
-  }, [porNrc, aplicarNrcsRemotosAMiHorario]);
-
-  const sala = useSalaConjunta({
-    alCambiarMisNrcsRemotos: aplicarNrcsRemotosAMiHorario
-  });
+  const sala = useSalaConjunta();
 
   // Permite alternar entre ver tu horario personal y el Horario en conjunto sin salir de la sala
   const [viendoGrupo, setViendoGrupo] = useState(function () {
@@ -165,10 +123,10 @@ export default function App() {
     return opcionesFiltros(indice);
   }, [indice]);
 
-  // Participantes visibles de la sala resueltos a secciones completas
+  // Participantes de la sala resueltos a secciones completas (independientes del horario personal)
   const modoGrupo = Boolean(viendoGrupo && sala.estado === "conectado" && sala.integrantes.length > 0);
 
-  const participantesVisibles = useMemo(function () {
+  const participantesTodos = useMemo(function () {
     if (!modoGrupo) {
       return [];
     }
@@ -176,7 +134,7 @@ export default function App() {
     for (const s of lista) {
       localesPorNrc.set(s.nrc, s);
     }
-    return sala.integrantesVisibles.map(function (persona) {
+    return sala.integrantes.map(function (persona) {
       const secciones = [];
       for (const nrc of persona.nrcs) {
         const s = porNrc.get(nrc) || localesPorNrc.get(nrc);
@@ -189,10 +147,45 @@ export default function App() {
         nombre: persona.nombre,
         color: persona.color,
         esYo: persona.esYo,
+        visible: persona.visible,
+        nrcsRaw: persona.nrcs,
         secciones: secciones
       };
     });
-  }, [modoGrupo, sala.integrantesVisibles, porNrc, lista]);
+  }, [modoGrupo, sala.integrantes, porNrc, lista]);
+
+  const participantesVisibles = useMemo(function () {
+    return participantesTodos.filter(function (p) { return p.visible; });
+  }, [participantesTodos]);
+
+  // Lista única de cursos asignados en el grupo (visible) con quiénes toman cada uno
+  const cursosGrupo = useMemo(function () {
+    if (!modoGrupo) {
+      return [];
+    }
+    const mapa = new Map();
+    for (const persona of participantesVisibles) {
+      const dueno = {
+        id: persona.id,
+        nombre: persona.nombre,
+        color: persona.color,
+        esYo: persona.esYo
+      };
+      for (const s of persona.secciones) {
+        if (!mapa.has(s.nrc)) {
+          mapa.set(s.nrc, { seccion: s, duenos: [] });
+        }
+        mapa.get(s.nrc).duenos.push(dueno);
+      }
+    }
+    return Array.from(mapa.values()).sort(function (a, b) {
+      const cmpSigla = a.seccion.sigla.localeCompare(b.seccion.sigla);
+      if (cmpSigla !== 0) {
+        return cmpSigla;
+      }
+      return String(a.seccion.seccion).localeCompare(String(b.seccion.seccion), "es", { numeric: true });
+    });
+  }, [modoGrupo, participantesVisibles]);
 
   const { celdas, topes, libres, ramosComunes } = useMemo(function () {
     if (modoGrupo) {
@@ -296,57 +289,72 @@ export default function App() {
     return nueva;
   }
 
+  function actualizarNrcsIntegrante(persona, seccion, accion) {
+    const seccionesNuevas = calcularSiguienteListaLocal(persona.secciones, seccion, accion);
+    const nrcsResueltos = new Set(persona.secciones.map(function (s) { return s.nrc; }));
+    const nrcsDesconocidos = (persona.nrcsRaw || []).filter(function (nrc) {
+      return !nrcsResueltos.has(nrc) && nrc !== seccion.nrc;
+    });
+    return nrcsDesconocidos.concat(seccionesNuevas.map(function (s) { return s.nrc; }));
+  }
+
   function alternar(seccion, soloLocal) {
     const enSalaActiva = Boolean(!soloLocal && sala.estoyEnSala && modoGrupo);
 
     if (enSalaActiva) {
       const objetivos = sala.destinoAgregar === "todos"
         ? participantesVisibles
-        : participantesVisibles.filter(function (p) { return p.esYo; });
+        : participantesTodos.filter(function (p) { return p.esYo; });
+
+      if (objetivos.length === 0) {
+        return;
+      }
 
       // Si todos los objetivos ya tienen esta sección, se quita; si no, se agrega a todos los objetivos
-      const todosLaTienen = objetivos.length > 0 && objetivos.every(function (p) {
+      const todosLaTienen = objetivos.every(function (p) {
         return p.secciones.some(function (s) { return s.nrc === seccion.nrc; });
       });
       const accion = todosLaTienen ? "quitar" : "agregar";
 
       const nrcsPorId = {};
-      let meIncluye = false;
       for (const persona of objetivos) {
-        if (persona.esYo) {
-          meIncluye = true;
-        }
-        const siguienteSecciones = calcularSiguienteListaLocal(persona.secciones, seccion, accion);
-        nrcsPorId[persona.id] = siguienteSecciones.map(function (s) { return s.nrc; });
+        nrcsPorId[persona.id] = actualizarNrcsIntegrante(persona, seccion, accion);
       }
 
-      if (meIncluye) {
-        setGuardado(function (previo) {
-          const actual = previo.horarios[previo.activo] || [];
-          const nueva = calcularSiguienteListaLocal(actual, seccion, accion);
-          const horarios = { ...previo.horarios };
-          horarios[previo.activo] = nueva;
-          return { ...previo, horarios: horarios };
-        });
-      }
       sala.guardarNrcsMultiples(nrcsPorId);
       setVistaPrevia(null);
       return;
     }
 
-    // Modo individual (o quitar desde "Mis cursos")
-    let nuevaListaNrcs = null;
+    // Modo individual: solo modifica el horario personal activo
     setGuardado(function (previo) {
       const actual = previo.horarios[previo.activo] || [];
       const nueva = calcularSiguienteListaLocal(actual, seccion);
-      nuevaListaNrcs = nueva.map(function (s) { return s.nrc; });
       const horarios = { ...previo.horarios };
       horarios[previo.activo] = nueva;
       return { ...previo, horarios: horarios };
     });
-    if (sala.estoyEnSala && nuevaListaNrcs) {
-      sala.guardarNrcsMultiples({ [sala.miId]: nuevaListaNrcs });
+    setVistaPrevia(null);
+  }
+
+  function quitarCursoDelGrupo(seccion, personaId) {
+    if (!modoGrupo || !sala.estoyEnSala) {
+      return;
     }
+    const nrcsPorId = {};
+    if (personaId) {
+      const objetivo = participantesTodos.find(function (p) { return p.id === personaId; });
+      if (objetivo) {
+        nrcsPorId[objetivo.id] = objetivo.nrcsRaw.filter(function (nrc) { return nrc !== seccion.nrc; });
+      }
+    } else {
+      for (const persona of participantesVisibles) {
+        if (persona.nrcsRaw.includes(seccion.nrc)) {
+          nrcsPorId[persona.id] = persona.nrcsRaw.filter(function (nrc) { return nrc !== seccion.nrc; });
+        }
+      }
+    }
+    sala.guardarNrcsMultiples(nrcsPorId);
     setVistaPrevia(null);
   }
 
@@ -367,10 +375,6 @@ export default function App() {
     setGuardado(function (previo) {
       return { ...previo, activo: nombre };
     });
-    if (sala.estoyEnSala && guardado.horarios[nombre]) {
-      const nrcs = guardado.horarios[nombre].map(function (s) { return s.nrc; });
-      sala.guardarNrcsMultiples({ [sala.miId]: nrcs });
-    }
   }
 
   function siguienteNombreHorario(horarios) {
@@ -434,18 +438,30 @@ export default function App() {
     return conteos;
   }, [guardado.horarios]);
 
-  // En modo grupo "Para todos", una sección se marca elegida si todos los visibles la tienen
+  // En modo grupo, las secciones marcadas elegidas dependen del grupo (no del horario personal)
   const elegidasBuscador = useMemo(function () {
-    if (modoGrupo && sala.estoyEnSala && sala.destinoAgregar === "todos" && participantesVisibles.length > 0) {
-      const primero = participantesVisibles[0].secciones;
-      return primero.filter(function (s) {
-        return participantesVisibles.every(function (p) {
-          return p.secciones.some(function (x) { return x.nrc === s.nrc; });
+    if (modoGrupo && sala.estoyEnSala) {
+      if (sala.destinoAgregar === "todos") {
+        if (participantesVisibles.length === 0) {
+          return [];
+        }
+        const primero = participantesVisibles[0].secciones;
+        return primero.filter(function (s) {
+          return participantesVisibles.every(function (p) {
+            return p.secciones.some(function (x) { return x.nrc === s.nrc; });
+          });
         });
-      });
+      }
+      const yo = participantesTodos.find(function (p) { return p.esYo; });
+      return yo ? yo.secciones : [];
+    }
+    if (modoGrupo) {
+      return [];
     }
     return lista;
-  }, [modoGrupo, sala.estoyEnSala, sala.destinoAgregar, participantesVisibles, lista]);
+  }, [modoGrupo, sala.estoyEnSala, sala.destinoAgregar, participantesVisibles, participantesTodos, lista]);
+
+  const cantidadBarraMovil = modoGrupo ? cursosGrupo.length : lista.length;
 
   const textoBotonAgregar = modoGrupo && sala.estoyEnSala && sala.destinoAgregar === "todos" && participantesVisibles.length > 1
     ? "Agregar a todos"
@@ -508,7 +524,8 @@ export default function App() {
         <section className="semana" aria-label="Mi horario">
           <BarraGrupo
             sala={sala}
-            listaActual={lista}
+            horariosPersonales={guardado.horarios}
+            nombreHorarioActivo={guardado.activo}
             viendoGrupo={viendoGrupo}
             alCambiarVistaGrupo={setViendoGrupo}
             accionGrupo={accionGrupo}
@@ -524,7 +541,14 @@ export default function App() {
           />
           <Resumen
             lista={lista}
-            alQuitar={function (s) { alternar(s, true); }}
+            modoGrupo={modoGrupo}
+            cursosGrupo={cursosGrupo}
+            puedeEditarGrupo={Boolean(modoGrupo && sala.estoyEnSala)}
+            hayIntegrantesVisibles={participantesVisibles.length > 0}
+            alQuitar={modoGrupo
+              ? function (s) { quitarCursoDelGrupo(s); }
+              : function (s) { alternar(s, true); }}
+            alQuitarDePersona={quitarCursoDelGrupo}
             alBuscar={buscarDesdeResumen}
           />
         </section>
@@ -553,7 +577,7 @@ export default function App() {
           onClick={function () { cambiarVistaMovil("horario"); }}
         >
           {modoGrupo ? "Grupo" : "Mi horario"}
-          {lista.length > 0 && <span className="contador">{lista.length}</span>}
+          {cantidadBarraMovil > 0 && <span className="contador">{cantidadBarraMovil}</span>}
         </button>
       </nav>
     </div>

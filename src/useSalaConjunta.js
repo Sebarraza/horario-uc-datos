@@ -12,7 +12,7 @@
     cuál integrante de la sala eres tú al recargar la página.
 =====================================================================
 */
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { deleteField, doc, getDoc, onSnapshot, setDoc, updateDoc } from "firebase/firestore";
 import { db, firebaseConfigurado } from "./firebase.js";
 
@@ -161,7 +161,7 @@ function elegirColorLibre(integrantesMap) {
   return Object.keys(integrantesMap || {}).length % TOTAL_COLORES_GRUPO;
 }
 
-export default function useSalaConjunta({ alCambiarMisNrcsRemotos }) {
+export default function useSalaConjunta() {
   const [perfil, setPerfil] = useState(cargarPerfil);
   const [salasGuardadas, setSalasGuardadas] = useState(cargarSalasGuardadas);
   const [salaId, setSalaId] = useState(leerSalaDesdeUrl);
@@ -170,10 +170,6 @@ export default function useSalaConjunta({ alCambiarMisNrcsRemotos }) {
   const [error, setError] = useState("");
   const [ocultos, setOcultos] = useState(function () { return new Set(); });
   const [destinoAgregar, setDestinoAgregar] = useState("todos"); // "todos" | "yo"
-
-  const ultimoNrcsPropio = useRef("");
-  const callbackRemoto = useRef(alCambiarMisNrcsRemotos);
-  callbackRemoto.current = alCambiarMisNrcsRemotos;
 
   function registrarSalaEnLista(id, tituloOpcional) {
     if (!id) {
@@ -205,7 +201,6 @@ export default function useSalaConjunta({ alCambiarMisNrcsRemotos }) {
       setIntegrantesMap({});
       setEstado("inactivo");
       setError("");
-      ultimoNrcsPropio.current = "";
       return;
     }
     if (!firebaseConfigurado || !db) {
@@ -239,16 +234,6 @@ export default function useSalaConjunta({ alCambiarMisNrcsRemotos }) {
         const yo = mapa[perfil.id];
         if (yo) {
           registrarSalaEnLista(salaId);
-        }
-        // Si otro integrante actualizó mis ramos (por ejemplo agregó un ramo para todos), sincronizo mi lista local
-        if (yo && Array.isArray(yo.nrcs)) {
-          const firma = yo.nrcs.join(",");
-          if (firma !== ultimoNrcsPropio.current) {
-            ultimoNrcsPropio.current = firma;
-            if (callbackRemoto.current) {
-              callbackRemoto.current(yo.nrcs);
-            }
-          }
         }
       },
       function (err) {
@@ -305,7 +290,6 @@ export default function useSalaConjunta({ alCambiarMisNrcsRemotos }) {
     const nrcs = Array.from(new Set(nrcsIniciales || []));
 
     actualizarPerfilNombre(nombreLimpio);
-    ultimoNrcsPropio.current = nrcs.join(",");
     setOcultos(new Set());
     setDestinoAgregar("todos");
 
@@ -365,7 +349,6 @@ export default function useSalaConjunta({ alCambiarMisNrcsRemotos }) {
         return false;
       }
       const color = mapaActual[perfil.id]?.color ?? elegirColorLibre(mapaActual);
-      ultimoNrcsPropio.current = nrcs.join(",");
       await updateDoc(refSala, {
         ["integrantes." + perfil.id]: {
           nombre: nombreLimpio,
@@ -395,9 +378,6 @@ export default function useSalaConjunta({ alCambiarMisNrcsRemotos }) {
         continue;
       }
       const unicos = Array.from(new Set(listaNrcs));
-      if (id === perfil.id) {
-        ultimoNrcsPropio.current = unicos.join(",");
-      }
       cambios["integrantes." + id] = {
         nombre: actual.nombre,
         color: actual.color,
@@ -488,7 +468,6 @@ export default function useSalaConjunta({ alCambiarMisNrcsRemotos }) {
     setIntegrantesMap({});
     setOcultos(new Set());
     setError("");
-    ultimoNrcsPropio.current = "";
   }
 
   const salaActualInfo = salasGuardadas.find(function (s) { return s.id === salaId; }) || null;

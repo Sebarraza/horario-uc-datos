@@ -58,7 +58,7 @@ function textoCuandoPrueba(b) {
   return cuando;
 }
 
-function ModalCalendario({ datos, meses, alCerrar, alExportar }) {
+function ModalCalendario({ datos, meses, modoGrupo, alCerrar, alExportar }) {
   const dialogo = useRef(null);
   const [seleccionada, setSeleccionada] = useState(null);
 
@@ -93,7 +93,9 @@ function ModalCalendario({ datos, meses, alCerrar, alExportar }) {
       <div className="dialogo-cuerpo">
         <div className="dialogo-cabecera">
           <div className="dialogo-titulo-grupo">
-            <h2 id="titulo-calendario">Calendario de evaluaciones</h2>
+            <h2 id="titulo-calendario">
+              {modoGrupo ? "Calendario de evaluaciones del grupo" : "Calendario de evaluaciones"}
+            </h2>
             {datos.totalTopes > 0 ? (
               <span className="insignia-tope">
                 {datos.totalTopes === 1 ? "1 tope" : datos.totalTopes + " topes"}
@@ -251,7 +253,7 @@ function ModalCalendario({ datos, meses, alCerrar, alExportar }) {
   );
 }
 
-export default function Evaluaciones({ lista }) {
+export default function Evaluaciones({ lista, modoGrupo, duenosPorNrc }) {
   const [calendarioAbierto, setCalendarioAbierto] = useState(false);
 
   const datos = useMemo(function () {
@@ -292,7 +294,7 @@ export default function Evaluaciones({ lista }) {
   return (
     <div className="tarjeta">
       <div className="tarjeta-cabecera">
-        <h2>Mis evaluaciones</h2>
+        <h2>{modoGrupo ? "Evaluaciones del grupo" : "Mis evaluaciones"}</h2>
         {datos.fechadas.length > 0 && (
           <button
             type="button"
@@ -305,7 +307,11 @@ export default function Evaluaciones({ lista }) {
       </div>
 
       {grupos.length === 0 ? (
-        <p className="vacio">Tus ramos aún no tienen pruebas publicadas.</p>
+        <p className="vacio">
+          {modoGrupo
+            ? "Los ramos del grupo aún no tienen pruebas publicadas."
+            : "Tus ramos aún no tienen pruebas publicadas."}
+        </p>
       ) : (
         <>
           {datos.totalTopes > 0 && (
@@ -314,9 +320,22 @@ export default function Evaluaciones({ lista }) {
             </p>
           )}
           {grupos.map(function (g) {
+            const duenos = modoGrupo && duenosPorNrc ? duenosPorNrc.get(g.s.nrc) : null;
+            const nombresDuenos = duenos
+              ? duenos.map(function (p) { return p.nombre + (p.esYo ? " (tú)" : ""); }).join(", ")
+              : "";
             return (
               <div className="grupo-pruebas" key={g.s.nrc}>
-                <h3>{g.s.sigla}-{g.s.seccion}</h3>
+                <div className="grupo-pruebas-cabecera">
+                  <h3>{g.s.sigla}-{g.s.seccion}</h3>
+                  {duenos && duenos.length > 0 && (
+                    <span className="clase-puntos" title={"Integrantes: " + nombresDuenos}>
+                      {duenos.map(function (d) {
+                        return <span key={d.id} className={"punto-mini persona-" + d.color}></span>;
+                      })}
+                    </span>
+                  )}
+                </div>
                 <ul>
                   {g.pruebas.map(function (b, i) {
                     return (
@@ -340,6 +359,7 @@ export default function Evaluaciones({ lista }) {
         <ModalCalendario
           datos={datos}
           meses={meses}
+          modoGrupo={modoGrupo}
           alCerrar={function () { setCalendarioAbierto(false); }}
           alExportar={exportarICS}
         />

@@ -406,22 +406,6 @@ h1, h2, h3, p { margin: 0; }
   align-items: center;
   flex-shrink: 0;
 }
-.acordeon-borrar {
-  flex-shrink: 0;
-  display: grid;
-  place-items: center;
-  width: 30px;
-  height: 30px;
-  border: 1px solid transparent;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--texto-suave);
-}
-.acordeon-borrar:hover {
-  background: var(--peligro-bg);
-  border-color: var(--peligro-borde);
-  color: var(--peligro-t);
-}
 .acordeon-vacio {
   margin: 0;
   padding: 12px;
@@ -859,7 +843,13 @@ main {
   font-weight: 700;
 }
 .grupo-pruebas + .grupo-pruebas { margin-top: 12px; }
-.grupo-pruebas h3 { font-size: 13.5px; margin-bottom: 4px; }
+.grupo-pruebas-cabecera {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.grupo-pruebas h3 { font-size: 13.5px; margin-bottom: 0; }
 .grupo-pruebas ul { list-style: none; margin: 0; padding: 0; }
 .grupo-pruebas li {
   display: flex;
@@ -1074,7 +1064,8 @@ main {
 
   /* 16 px evita que el iPhone haga zoom al tocar el buscador */
   .campo-busqueda input { font-size: 16px; padding: 12px 0; }
-  .filtro select { font-size: 16px; padding: 10px; }
+  .filtro select,
+  .grupo-selector-horario select { font-size: 16px; padding: 10px; }
   .boton-requisitos { padding: 6px 12px; font-size: 13px; }
   .fila-requisito { grid-template-columns: 1fr; }
   .fila-requisito dt { padding-bottom: 6px; }
@@ -1310,6 +1301,56 @@ main {
   color: var(--texto);
 }
 .grupo-form input:focus { border-color: var(--acento); outline: none; }
+.grupo-check {
+  flex-basis: 100%;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 2px;
+  color: var(--texto-suave);
+  font-size: 12.5px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+.grupo-check input {
+  flex: 0 0 auto;
+  min-width: 0;
+  width: 15px;
+  height: 15px;
+  margin-top: 2px;
+  accent-color: var(--acento);
+  cursor: pointer;
+}
+.grupo-selector-horario {
+  flex-basis: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 4px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--texto-suave);
+}
+.grupo-selector-horario select {
+  width: 100%;
+  max-width: 340px;
+  padding: 7px 10px;
+  border: 1px solid var(--linea-fuerte);
+  border-radius: 8px;
+  background: var(--superficie-2);
+  color: var(--texto);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 400;
+}
+.grupo-selector-horario select:focus {
+  border-color: var(--acento);
+  outline: none;
+}
+.grupo-selector-horario .ayuda {
+  font-weight: 400;
+  margin-top: 0;
+}
 
 /* Chips de integrantes */
 .grupo-participantes {
@@ -1390,14 +1431,68 @@ main {
 }
 
 /* Colores por persona (8 tonos) */
-.clase-persona.persona-0, .muestra.persona-0 { background: var(--p0-bg); color: var(--p0-t); }
-.clase-persona.persona-1, .muestra.persona-1 { background: var(--p1-bg); color: var(--p1-t); }
-.clase-persona.persona-2, .muestra.persona-2 { background: var(--p2-bg); color: var(--p2-t); }
-.clase-persona.persona-3, .muestra.persona-3 { background: var(--p3-bg); color: var(--p3-t); }
-.clase-persona.persona-4, .muestra.persona-4 { background: var(--p4-bg); color: var(--p4-t); }
-.clase-persona.persona-5, .muestra.persona-5 { background: var(--p5-bg); color: var(--p5-t); }
-.clase-persona.persona-6, .muestra.persona-6 { background: var(--p6-bg); color: var(--p6-t); }
-.clase-persona.persona-7, .muestra.persona-7 { background: var(--p7-bg); color: var(--p7-t); }
+.clase-persona.persona-0, .muestra.persona-0, .curso-dueno.persona-0 { background: var(--p0-bg); color: var(--p0-t); }
+.clase-persona.persona-1, .muestra.persona-1, .curso-dueno.persona-1 { background: var(--p1-bg); color: var(--p1-t); }
+.clase-persona.persona-2, .muestra.persona-2, .curso-dueno.persona-2 { background: var(--p2-bg); color: var(--p2-t); }
+.clase-persona.persona-3, .muestra.persona-3, .curso-dueno.persona-3 { background: var(--p3-bg); color: var(--p3-t); }
+.clase-persona.persona-4, .muestra.persona-4, .curso-dueno.persona-4 { background: var(--p4-bg); color: var(--p4-t); }
+.clase-persona.persona-5, .muestra.persona-5, .curso-dueno.persona-5 { background: var(--p5-bg); color: var(--p5-t); }
+.clase-persona.persona-6, .muestra.persona-6, .curso-dueno.persona-6 { background: var(--p6-bg); color: var(--p6-t); }
+.clase-persona.persona-7, .muestra.persona-7, .curso-dueno.persona-7 { background: var(--p7-bg); color: var(--p7-t); }
+
+/* Integrantes que toman cada curso en "Cursos del grupo" */
+.curso-integrantes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-top: 6px;
+}
+.curso-integrantes-icono {
+  display: inline-flex;
+  align-items: center;
+  color: var(--texto-suave);
+  flex-shrink: 0;
+}
+.curso-dueno {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.3;
+}
+.curso-dueno-nombre {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.curso-dueno-quitar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  margin-right: -3px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: inherit;
+  opacity: 0.72;
+  font-size: 14px;
+  line-height: 1;
+}
+.curso-dueno .punto-mini {
+  border: 0;
+}
+.curso-dueno-quitar:hover {
+  opacity: 1;
+  background: color-mix(in srgb, currentColor 18%, transparent);
+}
 
 .punto-persona.persona-0, .punto-mini.persona-0 { background: var(--p0-dot); }
 .punto-persona.persona-1, .punto-mini.persona-1 { background: var(--p1-dot); }
