@@ -41,6 +41,28 @@ const URL_CURSOS = "https://raw.githubusercontent.com/sheinkzx/horario-uc-datos/
 
 // Máximo de secciones que se muestran por búsqueda
 const LIMITE_RESULTADOS = 150;
+const CLAVE_TEMA = "horario-uc-tema-v1";
+
+function cargarTemaInicial() {
+  if (typeof document !== "undefined") {
+    const actual = document.documentElement.dataset.tema;
+    if (actual === "claro" || actual === "oscuro") {
+      return actual;
+    }
+  }
+  try {
+    const guardado = localStorage.getItem(CLAVE_TEMA);
+    if (guardado === "claro" || guardado === "oscuro") {
+      return guardado;
+    }
+  } catch {
+    // Sin acceso a localStorage
+  }
+  if (typeof window !== "undefined" && window.matchMedia) {
+    return window.matchMedia("(prefers-color-scheme: dark)").matches ? "oscuro" : "claro";
+  }
+  return "claro";
+}
 
 export default function App() {
   const [indice, setIndice] = useState(null);
@@ -60,6 +82,23 @@ export default function App() {
   const [guardado, setGuardado] = useHorariosGuardados();
   // Vista visible en el celular: "buscar" u "horario" (en pantallas grandes se ven ambas)
   const [vistaMovil, setVistaMovil] = useState("buscar");
+  const [tema, setTema] = useState(cargarTemaInicial);
+
+  useEffect(function () {
+    document.documentElement.dataset.tema = tema;
+  }, [tema]);
+
+  function alternarTema() {
+    setTema(function (prev) {
+      const siguiente = prev === "oscuro" ? "claro" : "oscuro";
+      try {
+        localStorage.setItem(CLAVE_TEMA, siguiente);
+      } catch {
+        // Sin acceso a localStorage
+      }
+      return siguiente;
+    });
+  }
 
   // Carga del listado de cursos desde GitHub
   useEffect(function () {
@@ -326,14 +365,21 @@ export default function App() {
       return;
     }
 
-    // Modo individual: solo modifica el horario personal activo
+    // Modo individual: modifica el horario personal activo y sincroniza con grupos enlazados a él
+    const nombreActivo = guardado.activo;
+    const actual = guardado.horarios[nombreActivo] || [];
+    const nueva = calcularSiguienteListaLocal(actual, seccion);
     setGuardado(function (previo) {
-      const actual = previo.horarios[previo.activo] || [];
-      const nueva = calcularSiguienteListaLocal(actual, seccion);
+      const listaPrevia = previo.horarios[previo.activo] || [];
+      const listaNueva = calcularSiguienteListaLocal(listaPrevia, seccion);
       const horarios = { ...previo.horarios };
-      horarios[previo.activo] = nueva;
+      horarios[previo.activo] = listaNueva;
       return { ...previo, horarios: horarios };
     });
+    sala.sincronizarHorarioConSalasEnlazadas(
+      nombreActivo,
+      nueva.map(function (s) { return s.nrc; })
+    );
     setVistaPrevia(null);
   }
 
@@ -411,6 +457,35 @@ export default function App() {
     });
   }
 
+  function renombrarHorario(nombreActual, nuevoNombre) {
+    const limpio = (nuevoNombre || "").trim().slice(0, 28);
+    if (!limpio) {
+      return { ok: false, error: "Escribe un nombre para el horario." };
+    }
+    if (limpio === nombreActual) {
+      return { ok: true };
+    }
+    if (!guardado.horarios[nombreActual]) {
+      return { ok: false, error: "No se encontró el horario." };
+    }
+    if (guardado.horarios[limpio]) {
+      return { ok: false, error: "Ya existe un horario llamado \"" + limpio + "\"." };
+    }
+    setGuardado(function (previo) {
+      if (!previo.horarios[nombreActual] || previo.horarios[limpio]) {
+        return previo;
+      }
+      const horarios = {};
+      for (const [clave, valor] of Object.entries(previo.horarios)) {
+        horarios[clave === nombreActual ? limpio : clave] = valor;
+      }
+      const siguienteActivo = previo.activo === nombreActual ? limpio : previo.activo;
+      return { horarios: horarios, activo: siguienteActivo };
+    });
+    sala.renombrarHorarioEnlazado(nombreActual, limpio);
+    return { ok: true };
+  }
+
   function borrarHorario(nombreObjetivo) {
     const objetivo = typeof nombreObjetivo === "string" ? nombreObjetivo : guardado.activo;
     if (!guardado.horarios[objetivo] || Object.keys(guardado.horarios).length <= 1) {
@@ -428,8 +503,31 @@ export default function App() {
       const siguienteActivo = previo.activo === objetivo ? Object.keys(horarios)[0] : previo.activo;
       return { horarios: horarios, activo: siguienteActivo };
     });
+    sala.desenlazarHorarios([objetivo]);
   }
 
+  function borrarTodosHorarios() {
+    const nombresExistentes = Object.keys(guardado.horarios);
+    const cantidad = nombresExistentes.length;
+    const hayCursos = Object.values(guardado.horarios).some(function (secciones) {
+      return Array.isArray(secciones) && secciones.length > 0;
+    });
+    if (cantidad <= 1 && !hayCursos) {
+      return;
+    }
+    const mensaje = cantidad > 1
+      ? "¿Eliminar los " + cantidad + " horarios guardados? Se reiniciará a un solo Horario A vacío."
+      : "¿Eliminar todos los cursos de " + guardado.activo + " y reiniciar a Horario A vacío?";
+    if (!confirm(mensaje)) {
+      return;
+    }
+    setViendoGrupo(false);
+    setGuardado({
+      horarios: { "Horario A": [] },
+      activo: "Horario A"
+    });
+    sala.desenlazarHorarios(nombresExistentes);
+  }
   const conteosHorarios = useMemo(function () {
     const conteos = {};
     for (const [nombre, secciones] of Object.entries(guardado.horarios)) {
@@ -490,7 +588,9 @@ export default function App() {
         alElegir={elegirHorario}
         alCrear={crearHorario}
         alCopiar={copiarHorario}
+        alRenombrar={renombrarHorario}
         alBorrar={borrarHorario}
+        alBorrarTodos={borrarTodosHorarios}
         salasGuardadas={sala.salasGuardadas}
         salaActivaId={sala.salaId}
         viendoGrupo={viendoGrupo}
@@ -498,6 +598,8 @@ export default function App() {
         alNuevoGrupo={function () { alternarAccionGrupo("crear"); }}
         alEntrarGrupo={function () { alternarAccionGrupo("entrar"); }}
         accionGrupoActiva={accionGrupo}
+        tema={tema}
+        alAlternarTema={alternarTema}
       />
       <main className={"vista-" + vistaMovil}>
         <Buscador
@@ -538,6 +640,10 @@ export default function App() {
             libres={libres}
             participantes={participantesVisibles}
             ramosComunes={ramosComunes}
+            tituloExportar={modoGrupo ? (sala.salaActualInfo?.titulo || "Horario en conjunto") : guardado.activo}
+            subtituloExportar={modoGrupo
+              ? (participantesVisibles.length === 1 ? "1 integrante" : participantesVisibles.length + " integrantes")
+              : (lista.length === 0 ? "" : lista.length === 1 ? "1 curso" : lista.length + " cursos")}
           />
           <Resumen
             lista={lista}

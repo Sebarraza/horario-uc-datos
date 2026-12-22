@@ -31,9 +31,17 @@ function cargarSalasGuardadas() {
     if (!Array.isArray(lista)) {
       return [];
     }
-    return lista.filter(function (item) {
-      return item && typeof item.id === "string" && item.id.length >= 6;
-    });
+    return lista
+      .filter(function (item) {
+        return item && typeof item.id === "string" && item.id.length >= 6;
+      })
+      .map(function (item) {
+        return {
+          id: item.id,
+          titulo: typeof item.titulo === "string" ? item.titulo : "Grupo",
+          horarioEnlazado: typeof item.horarioEnlazado === "string" ? item.horarioEnlazado : ""
+        };
+      });
   } catch (error) {
     console.warn("No se pudo leer la lista de salas guardadas", error);
     return [];
@@ -171,7 +179,7 @@ export default function useSalaConjunta() {
   const [ocultos, setOcultos] = useState(function () { return new Set(); });
   const [destinoAgregar, setDestinoAgregar] = useState("todos"); // "todos" | "yo"
 
-  function registrarSalaEnLista(id, tituloOpcional) {
+  function registrarSalaEnLista(id, tituloOpcional, horarioEnlazadoOpcional) {
     if (!id) {
       return;
     }
@@ -184,11 +192,21 @@ export default function useSalaConjunta() {
           if (s.id !== id) {
             return s;
           }
-          return { id: s.id, titulo: tituloLimpio || s.titulo };
+          return {
+            id: s.id,
+            titulo: tituloLimpio || s.titulo,
+            horarioEnlazado: horarioEnlazadoOpcional !== undefined
+              ? horarioEnlazadoOpcional
+              : (s.horarioEnlazado || "")
+          };
         });
       } else {
         const tituloPorDefecto = tituloLimpio || ("Grupo " + (prev.length + 1));
-        siguiente = prev.concat([{ id: id, titulo: tituloPorDefecto }]);
+        siguiente = prev.concat([{
+          id: id,
+          titulo: tituloPorDefecto,
+          horarioEnlazado: horarioEnlazadoOpcional || ""
+        }]);
       }
       guardarSalasGuardadas(siguiente);
       return siguiente;
@@ -280,7 +298,7 @@ export default function useSalaConjunta() {
     });
   }
 
-  async function crearSala(nombreIngresado, nrcsIniciales, tituloSala) {
+  async function crearSala(nombreIngresado, nrcsIniciales, tituloSala, horarioEnlazado) {
     if (!firebaseConfigurado || !db) {
       setError("Falta configurar Firebase en .env.local para crear una sala en tiempo real.");
       return null;
@@ -304,7 +322,7 @@ export default function useSalaConjunta() {
         },
         actualizadoEn: Date.now()
       });
-      registrarSalaEnLista(nuevoId, tituloSala);
+      registrarSalaEnLista(nuevoId, tituloSala, horarioEnlazado || "");
       actualizarUrlSala(nuevoId);
       setSalaId(nuevoId);
       return nuevoId;
@@ -328,7 +346,7 @@ export default function useSalaConjunta() {
     return true;
   }
 
-  async function unirmeASalaActual(nombreIngresado, nrcsIniciales, tituloSala) {
+  async function unirmeASalaActual(nombreIngresado, nrcsIniciales, tituloSala, horarioEnlazado) {
     if (!salaId || !firebaseConfigurado || !db) {
       return false;
     }
@@ -357,7 +375,7 @@ export default function useSalaConjunta() {
         },
         actualizadoEn: Date.now()
       });
-      registrarSalaEnLista(salaId, tituloSala);
+      registrarSalaEnLista(salaId, tituloSala, horarioEnlazado || "");
       return true;
     } catch (err) {
       console.error("Error al unirse a la sala:", err);
@@ -440,6 +458,95 @@ export default function useSalaConjunta() {
     registrarSalaEnLista(id, limpio);
   }
 
+  function quitarSincronizacionSala(id) {
+    if (!id) {
+      return;
+    }
+    registrarSalaEnLista(id, "", "");
+  }
+
+  function renombrarHorarioEnlazado(nombreAnterior, nombreNuevo) {
+    if (!nombreAnterior || !nombreNuevo || nombreAnterior === nombreNuevo) {
+      return;
+    }
+    setSalasGuardadas(function (prev) {
+      let cambio = false;
+      const siguiente = prev.map(function (s) {
+        if (s.horarioEnlazado === nombreAnterior) {
+          cambio = true;
+          return { ...s, horarioEnlazado: nombreNuevo };
+        }
+        return s;
+      });
+      if (!cambio) {
+        return prev;
+      }
+      guardarSalasGuardadas(siguiente);
+      return siguiente;
+    });
+  }
+
+  function desenlazarHorarios(nombresEliminados) {
+    const eliminados = new Set(nombresEliminados || []);
+    if (eliminados.size === 0) {
+      return;
+    }
+    setSalasGuardadas(function (prev) {
+      let cambio = false;
+      const siguiente = prev.map(function (s) {
+        if (s.horarioEnlazado && eliminados.has(s.horarioEnlazado)) {
+          cambio = true;
+          return { ...s, horarioEnlazado: "" };
+        }
+        return s;
+      });
+      if (!cambio) {
+        return prev;
+      }
+      guardarSalasGuardadas(siguiente);
+      return siguiente;
+    });
+  }
+
+  async function sincronizarHorarioConSalasEnlazadas(nombreHorario, listaNrcs) {
+    if (!firebaseConfigurado || !db || !nombreHorario) {
+      return;
+    }
+    const salasDestino = salasGuardadas.filter(function (s) {
+      return s.horarioEnlazado === nombreHorario;
+    });
+    if (salasDestino.length === 0) {
+      return;
+    }
+    const unicos = Array.from(new Set(listaNrcs || []));
+    for (const salaDestino of salasDestino) {
+      try {
+        const refSala = doc(db, "salas", salaDestino.id);
+        let actual = salaDestino.id === salaId ? integrantesMap[perfil.id] : null;
+        if (!actual) {
+          const snap = await getDoc(refSala);
+          if (!snap.exists()) {
+            continue;
+          }
+          actual = snap.data()?.integrantes?.[perfil.id] || null;
+        }
+        if (!actual) {
+          continue;
+        }
+        await updateDoc(refSala, {
+          ["integrantes." + perfil.id]: {
+            nombre: actual.nombre,
+            color: actual.color,
+            nrcs: unicos
+          },
+          actualizadoEn: Date.now()
+        });
+      } catch (err) {
+        console.error("Error al sincronizar horario enlazado en grupo " + salaDestino.id + ":", err);
+      }
+    }
+  }
+
   async function salirDelGrupo(id) {
     const objetivo = id || salaId;
     if (objetivo && db && integrantesMap[perfil.id] && objetivo === salaId) {
@@ -492,6 +599,10 @@ export default function useSalaConjunta() {
     guardarNrcsMultiples: guardarNrcsMultiples,
     cambiarMiNombre: cambiarMiNombre,
     renombrarSalaLocal: renombrarSalaLocal,
+    quitarSincronizacionSala: quitarSincronizacionSala,
+    renombrarHorarioEnlazado: renombrarHorarioEnlazado,
+    desenlazarHorarios: desenlazarHorarios,
+    sincronizarHorarioConSalasEnlazadas: sincronizarHorarioConSalasEnlazadas,
     salirDelGrupo: salirDelGrupo,
     alternarVisibilidad: alternarVisibilidad,
     salirDeSala: salirDeSala

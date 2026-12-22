@@ -20,17 +20,25 @@ import {
   IconoCheck,
   IconoChevron,
   IconoCopiar,
+  IconoEditar,
   IconoGrupo,
-  IconoMas
+  IconoLuna,
+  IconoMas,
+  IconoQuitar,
+  IconoSol
 } from "./Iconos.jsx";
 
 export default function Encabezado({
-  nombres, conteosHorarios, activo, alElegir, alCrear, alCopiar, alBorrar,
+  nombres, conteosHorarios, activo, alElegir, alCrear, alCopiar, alRenombrar, alBorrar, alBorrarTodos,
   salasGuardadas, salaActivaId, viendoGrupo, alElegirSala,
-  alNuevoGrupo, alEntrarGrupo, accionGrupoActiva
+  alNuevoGrupo, alEntrarGrupo, accionGrupoActiva,
+  tema, alAlternarTema
 }) {
   // Acordeón abierto en el encabezado: "" | "horarios" | "grupos"
   const [menuAbierto, setMenuAbierto] = useState("");
+  const [editandoNombre, setEditandoNombre] = useState("");
+  const [textoNombre, setTextoNombre] = useState("");
+  const [errorNombre, setErrorNombre] = useState("");
   const contenedorRef = useRef(null);
 
   const grupos = (salasGuardadas || []).slice();
@@ -50,7 +58,12 @@ export default function Encabezado({
     }
     function alPresionarTecla(evento) {
       if (evento.key === "Escape") {
-        setMenuAbierto("");
+        if (editandoNombre) {
+          setEditandoNombre("");
+          setErrorNombre("");
+        } else {
+          setMenuAbierto("");
+        }
       }
     }
     document.addEventListener("pointerdown", alHacerClicAfuera);
@@ -59,15 +72,44 @@ export default function Encabezado({
       document.removeEventListener("pointerdown", alHacerClicAfuera);
       document.removeEventListener("keydown", alPresionarTecla);
     };
-  }, [menuAbierto]);
+  }, [menuAbierto, editandoNombre]);
 
   function alternarMenu(tipo) {
+    setEditandoNombre("");
+    setErrorNombre("");
     setMenuAbierto(function (prev) { return prev === tipo ? "" : tipo; });
   }
 
   function elegirHorario(nombre) {
+    setEditandoNombre("");
+    setErrorNombre("");
     setMenuAbierto("");
     alElegir(nombre);
+  }
+
+  function iniciarEdicionHorario(nombre) {
+    setEditandoNombre(nombre);
+    setTextoNombre(nombre);
+    setErrorNombre("");
+  }
+
+  function cancelarEdicionHorario() {
+    setEditandoNombre("");
+    setErrorNombre("");
+  }
+
+  function guardarEdicionHorario(evento) {
+    evento.preventDefault();
+    if (!editandoNombre || !alRenombrar) {
+      return;
+    }
+    const res = alRenombrar(editandoNombre, textoNombre);
+    if (res && !res.ok) {
+      setErrorNombre(res.error || "No se pudo renombrar el horario.");
+      return;
+    }
+    setEditandoNombre("");
+    setErrorNombre("");
   }
 
   function crearNuevoHorario() {
@@ -79,6 +121,17 @@ export default function Encabezado({
     setMenuAbierto("");
     alCopiar();
   }
+
+  function borrarTodosLosHorarios() {
+    setMenuAbierto("");
+    if (alBorrarTodos) {
+      alBorrarTodos();
+    }
+  }
+
+  const hayAlgoParaVaciar = nombres.length > 1 || nombres.some(function (nombre) {
+    return (conteosHorarios && conteosHorarios[nombre]) > 0;
+  });
 
   function elegirGrupo(id) {
     setMenuAbierto("");
@@ -155,6 +208,52 @@ export default function Encabezado({
                     : cantidad === 1
                       ? "1 curso"
                       : cantidad + " cursos";
+                  const enEdicion = editandoNombre === nombre;
+                  if (enEdicion) {
+                    return (
+                      <li key={nombre} className="acordeon-fila acordeon-fila-editar">
+                        <form className="acordeon-form-editar" onSubmit={guardarEdicionHorario}>
+                          <input
+                            type="text"
+                            value={textoNombre}
+                            maxLength={28}
+                            autoFocus
+                            aria-label={"Nuevo nombre para " + nombre}
+                            onChange={function (e) {
+                              setTextoNombre(e.target.value);
+                              if (errorNombre) {
+                                setErrorNombre("");
+                              }
+                            }}
+                            onKeyDown={function (e) {
+                              if (e.key === "Escape") {
+                                e.stopPropagation();
+                                cancelarEdicionHorario();
+                              }
+                            }}
+                          />
+                          <button
+                            type="submit"
+                            className="acordeon-btn-icono guardar"
+                            title="Guardar nombre"
+                            aria-label="Guardar nombre"
+                          >
+                            <IconoCheck />
+                          </button>
+                          <button
+                            type="button"
+                            className="acordeon-btn-icono"
+                            title="Cancelar"
+                            aria-label="Cancelar"
+                            onClick={cancelarEdicionHorario}
+                          >
+                            <IconoQuitar />
+                          </button>
+                        </form>
+                        {errorNombre && <p className="acordeon-error">{errorNombre}</p>}
+                      </li>
+                    );
+                  }
                   return (
                     <li key={nombre} className="acordeon-fila">
                       <button
@@ -172,6 +271,15 @@ export default function Encabezado({
                           </span>
                         )}
                       </button>
+                      <button
+                        type="button"
+                        className="acordeon-btn-icono"
+                        title={"Renombrar " + nombre}
+                        aria-label={"Renombrar " + nombre}
+                        onClick={function () { iniciarEdicionHorario(nombre); }}
+                      >
+                        <IconoEditar />
+                      </button>
                     </li>
                   );
                 })}
@@ -184,6 +292,16 @@ export default function Encabezado({
                 <button type="button" className="acordeon-accion" onClick={copiarHorarioActual}>
                   <IconoCopiar />
                   <span>Copiar {activo}</span>
+                </button>
+                <button
+                  type="button"
+                  className="acordeon-accion accion-peligro"
+                  disabled={!hayAlgoParaVaciar}
+                  title={hayAlgoParaVaciar ? "Eliminar todos los horarios y volver a un Horario A vacío" : "Ya tienes un solo horario vacío"}
+                  onClick={borrarTodosLosHorarios}
+                >
+                  <IconoBasura />
+                  <span>Eliminar todos los horarios</span>
                 </button>
               </div>
             </div>
@@ -243,7 +361,9 @@ export default function Encabezado({
                         >
                           <span className="punto-vivo-mini" aria-hidden="true"></span>
                           <span className="acordeon-nombre">{grupo.titulo}</span>
-                          <span className="acordeon-meta">#{grupo.id.slice(0, 6)}</span>
+                          <span className="acordeon-meta">
+                            {grupo.horarioEnlazado ? grupo.horarioEnlazado : "#" + grupo.id.slice(0, 6)}
+                          </span>
                           {activa && (
                             <span className="acordeon-check" aria-hidden="true">
                               <IconoCheck />
@@ -304,6 +424,16 @@ export default function Encabezado({
               <span>Borrar horario</span>
             </button>
           )}
+          <button
+            type="button"
+            className="boton-encabezado boton-tema"
+            title={tema === "oscuro" ? "Cambiar a modo claro" : "Cambiar a modo oscuro"}
+            aria-label={tema === "oscuro" ? "Cambiar a modo claro" : "Cambiar a modo oscuro"}
+            aria-pressed={tema === "oscuro"}
+            onClick={alAlternarTema}
+          >
+            {tema === "oscuro" ? <IconoSol /> : <IconoLuna />}
+          </button>
         </div>
       </nav>
     </header>
