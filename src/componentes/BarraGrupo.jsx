@@ -29,16 +29,12 @@ export default function BarraGrupo({
   const [ocupado, setOcupado] = useState(false);
 
   const nombresHorarios = Object.keys(horariosPersonales || {});
-  const hayMultiplesHorarios = nombresHorarios.length > 1;
 
   function calcularHorarioPorDefecto() {
-    if (nombreHorarioActivo && (horariosPersonales?.[nombreHorarioActivo] || []).length > 0) {
+    if (nombreHorarioActivo && horariosPersonales?.[nombreHorarioActivo]) {
       return nombreHorarioActivo;
     }
-    const primeroConCursos = nombresHorarios.find(function (nombre) {
-      return (horariosPersonales?.[nombre] || []).length > 0;
-    });
-    return primeroConCursos || "";
+    return nombresHorarios[0] || "";
   }
 
   const [horarioElegido, setHorarioElegido] = useState(calcularHorarioPorDefecto);
@@ -61,13 +57,13 @@ export default function BarraGrupo({
     }
   }, [sala.salaId, sala.estoyEnSala]);
 
-  // Si el horario seleccionado fue borrado, volvemos a vacío
-  const horarioValido = horarioElegido && horariosPersonales?.[horarioElegido] ? horarioElegido : "";
-  const seccionesElegidas = horarioValido ? horariosPersonales[horarioValido] : [];
+  // Siempre apunta a un horario personal existente (por defecto el activo)
+  const horarioValido = horarioElegido && horariosPersonales?.[horarioElegido]
+    ? horarioElegido
+    : calcularHorarioPorDefecto();
+  const seccionesElegidas = horarioValido ? (horariosPersonales[horarioValido] || []) : [];
   const nrcsIniciales = seccionesElegidas.map(function (s) { return s.nrc; });
   const tituloActual = sala.salaActualInfo?.titulo || "Horario en conjunto";
-  const etiquetaHorario = nombreHorarioActivo || "tu horario actual";
-  const cantidadHorarioUnico = (horariosPersonales?.[nombreHorarioActivo] || []).length;
 
   function etiquetaOpcionHorario(nombre) {
     const cantidad = (horariosPersonales?.[nombre] || []).length;
@@ -80,52 +76,35 @@ export default function BarraGrupo({
   }
 
   function renderSelectorHorario(textoEtiqueta) {
-    if (hayMultiplesHorarios) {
-      return (
-        <label className="grupo-selector-horario">
-          <span>{textoEtiqueta}</span>
-          <select
-            value={horarioValido}
-            onChange={function (e) { setHorarioElegido(e.target.value); }}
-          >
-            {nombresHorarios.map(function (nombre) {
-              return (
-                <option key={nombre} value={nombre}>
-                  {etiquetaOpcionHorario(nombre)}
-                </option>
-              );
-            })}
-            <option value="">Ninguno (empezar vacío)</option>
-          </select>
-          <span className="ayuda">
-            Se copiarán sus cursos al grupo; los cambios en el grupo no afectan tus horarios personales.
-          </span>
-        </label>
-      );
+    if (nombresHorarios.length === 0) {
+      return null;
     }
-    if (cantidadHorarioUnico > 0) {
-      return (
-        <label className="grupo-check">
-          <input
-            type="checkbox"
-            checked={Boolean(horarioValido)}
-            onChange={function (e) {
-              setHorarioElegido(e.target.checked ? nombreHorarioActivo : "");
-            }}
-          />
-          <span>
-            Empezar con los cursos de {etiquetaHorario} ({cantidadHorarioUnico}). Los cambios del grupo no afectan tus horarios personales.
-          </span>
-        </label>
-      );
-    }
-    return null;
+    return (
+      <label className="grupo-selector-horario">
+        <span>{textoEtiqueta}</span>
+        <select
+          value={horarioValido}
+          onChange={function (e) { setHorarioElegido(e.target.value); }}
+        >
+          {nombresHorarios.map(function (nombre) {
+            return (
+              <option key={nombre} value={nombre}>
+                {etiquetaOpcionHorario(nombre)}
+              </option>
+            );
+          })}
+        </select>
+        <span className="ayuda">
+          Este grupo solo sincronizará los cambios que hagas en {horarioValido} (editar dentro del grupo no altera tus horarios personales).
+        </span>
+      </label>
+    );
   }
 
   async function manejarCrear(e) {
     e.preventDefault();
     setOcupado(true);
-    const id = await sala.crearSala(nombreInput, nrcsIniciales, tituloGrupoInput);
+    const id = await sala.crearSala(nombreInput, nrcsIniciales, tituloGrupoInput, horarioValido);
     setOcupado(false);
     if (id) {
       setTituloGrupoInput("");
@@ -147,13 +126,17 @@ export default function BarraGrupo({
   async function manejarUnirme(e) {
     e.preventDefault();
     setOcupado(true);
-    const ok = await sala.unirmeASalaActual(nombreInput, nrcsIniciales, tituloGrupoInput);
+    const ok = await sala.unirmeASalaActual(nombreInput, nrcsIniciales, tituloGrupoInput, horarioValido);
     setOcupado(false);
     if (ok) {
       setTituloGrupoInput("");
       alCambiarVistaGrupo(true);
     }
   }
+
+  const horarioEnlazadoActual = sala.salaActualInfo?.horarioEnlazado && horariosPersonales?.[sala.salaActualInfo.horarioEnlazado]
+    ? sala.salaActualInfo.horarioEnlazado
+    : "";
 
   async function manejarRenombrar(e) {
     e.preventDefault();
@@ -242,7 +225,7 @@ export default function BarraGrupo({
           >
             {ocupado ? "Creando…" : "Crear grupo"}
           </button>
-          {renderSelectorHorario("Horario para mostrar en el grupo")}
+          {renderSelectorHorario("Horario que quieres sincronizar con este grupo")}
         </form>
       )}
 
@@ -353,11 +336,11 @@ export default function BarraGrupo({
             <button type="submit" className="boton-grupo primario" disabled={ocupado}>
               {ocupado
                 ? "Uniéndose…"
-                : horarioValido && nrcsIniciales.length > 0
+                : horarioValido
                   ? "Unirme con " + horarioValido
                   : "Unirme al grupo"}
             </button>
-            {renderSelectorHorario("Horario para mostrar al unirte")}
+            {renderSelectorHorario("Horario que quieres sincronizar con este grupo")}
           </form>
           {sala.error && <p className="mensaje error grupo-mensaje">{sala.error}</p>}
         </section>
@@ -477,6 +460,25 @@ export default function BarraGrupo({
             );
           })}
         </div>
+
+        {horarioEnlazadoActual && (
+          <div className="grupo-enlace">
+            <div className="grupo-enlace-info">
+              <span className="grupo-enlace-etiqueta">Horario sincronizado:</span>
+              <span className="insignia-enlace">{horarioEnlazadoActual}</span>
+            </div>
+            <button
+              type="button"
+              className="boton-quitar-enlace"
+              onClick={function () { sala.quitarSincronizacionSala(sala.salaId); }}
+            >
+              Quitar sincronización
+            </button>
+            <span className="ayuda grupo-enlace-nota">
+              Los cambios que hagas en {horarioEnlazadoActual} se reflejan automáticamente en este grupo.
+            </span>
+          </div>
+        )}
 
         <div className="grupo-destino">
           <span className="ayuda">Al agregar o quitar cursos en el buscador:</span>

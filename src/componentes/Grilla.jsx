@@ -15,7 +15,10 @@
     para que la semana quepa sin deslizar hacia el lado.
 =====================================================================
 */
+import { useState } from "react";
 import { DIAS_LARGOS, MODULOS, TIPOS, formatoHora, inicialesNombre } from "../horario.js";
+import { IconoDescargar } from "./Iconos.jsx";
+import ExportarHorario from "./ExportarHorario.jsx";
 
 const LETRAS_DIAS = ["L", "M", "W", "J", "V", "S"];
 
@@ -78,7 +81,12 @@ function Clase({ entrada, modoGrupo }) {
   );
 }
 
-export default function Grilla({ celdas, topes, modoGrupo, libres, participantes, ramosComunes }) {
+export default function Grilla({
+  celdas, topes, modoGrupo, libres, participantes, ramosComunes,
+  tituloExportar, subtituloExportar
+}) {
+  const [exportarAbierto, setExportarAbierto] = useState(false);
+
   let textoTopes = topes.length + " topes";
   if (topes.length === 1) {
     textoTopes = "1 tope";
@@ -138,10 +146,20 @@ export default function Grilla({ celdas, topes, modoGrupo, libres, participantes
   return (
     <div className="tarjeta">
       <div className="tarjeta-cabecera">
-        <h2>{modoGrupo ? "Semana en conjunto" : "Semana"}</h2>
-        {topes.length > 0 && (
-          <span className="insignia-tope">{textoTopes}</span>
-        )}
+        <div className="grilla-titulo-grupo">
+          <h2>{modoGrupo ? "Semana en conjunto" : "Semana"}</h2>
+          {topes.length > 0 && (
+            <span className="insignia-tope">{textoTopes}</span>
+          )}
+        </div>
+        <button
+          type="button"
+          className="boton-exportar"
+          onClick={function () { setExportarAbierto(true); }}
+        >
+          <IconoDescargar />
+          <span>Exportar imagen</span>
+        </button>
       </div>
 
       <div className="tabla-contenedor">
@@ -218,6 +236,18 @@ export default function Grilla({ celdas, topes, modoGrupo, libres, participantes
             );
           })}
         </ul>
+      )}
+
+      {exportarAbierto && (
+        <ExportarHorario
+          celdas={celdas}
+          modoGrupo={modoGrupo}
+          libres={libres}
+          participantes={participantes}
+          titulo={tituloExportar}
+          subtitulo={subtituloExportar}
+          alCerrar={function () { setExportarAbierto(false); }}
+        />
       )}
     </div>
   );

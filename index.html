@@ -16,6 +16,15 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&display=swap" rel="stylesheet">
+<script>
+  try {
+    var t = localStorage.getItem("horario-uc-tema-v1");
+    if (t !== "claro" && t !== "oscuro") {
+      t = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "oscuro" : "claro";
+    }
+    document.documentElement.dataset.tema = t;
+  } catch (e) {}
+</script>
 </head>
 <body>
 <div id="raiz"></div>
