@@ -32,6 +32,7 @@ import useSalaConjunta from "./useSalaConjunta.js";
 import Requisitos from "./componentes/Requisitos.jsx";
 import { prepararCursos, buscarSecciones, opcionesFiltros, hayFiltros, SIN_FILTROS } from "./datos.js";
 import { armarCeldas, armarCeldasGrupo, crearMapaOcupacion } from "./horario.js";
+import { nextSuffix } from "./services/strToNumArr.js";
 
 // Requisitos de cada ramo (prerrequisitos, restricciones y equivalencias)
 const URL_REQUISITOS = "https://raw.githubusercontent.com/sheinkzx/horario-uc-datos/main/requisitos.json";
@@ -379,16 +380,11 @@ export default function App() {
 
   function siguienteNombreHorario(horarios) {
     const letras = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
-    for (const letra of letras) {
-      if (!horarios["Horario " + letra]) {
-        return "Horario " + letra;
-      }
+    let suffix = 'A';
+    while (horarios["Horario " + suffix]) {
+      suffix = nextSuffix(suffix)
     }
-    let numero = 27;
-    while (horarios["Horario " + numero]) {
-      numero += 1;
-    }
-    return "Horario " + numero;
+    return "Horario " + suffix;
   }
 
   function crearHorario() {
